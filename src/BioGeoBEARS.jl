@@ -39,6 +39,7 @@ include("io/config.jl")
 # simulate
 include("simulate/rng.jl")
 include("simulate/bsm.jl")
+include("simulate/parallel.jl")
 include("simulate/forward.jl")
 include("simulate/events.jl")
 
@@ -84,7 +85,7 @@ export BGBFit, fit_model, nparams, paramvalue, ancprobs, fit_summary
 export fit_multiple_trees, summarize_tree_ancestry
 export aic, aicc, akaike_weights, summary_table
 
-export AnaEvent, BSMResult, stochastic_map, stochastic_map_branch, run_bsm
+export AnaEvent, BSMResult, stochastic_map, stochastic_map_branch, run_bsm, run_bsm_parallel
 export simulate_biogeog_history
 export stochastic_map_stratified
 export CladoEventRow, AnaEventRow, BSMTables, bsm_tables, simulate_source_areas!

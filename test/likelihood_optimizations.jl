@@ -41,6 +41,18 @@ using BioGeoBEARS, LinearAlgebra, SparseArrays, Test
     end
 end
 
+@testset "Plus-J boundary grid start" begin
+    for spec in (:DIVALIKEJ, :BAYAREALIKEJ)
+        model = Model(spec)
+        objective = (x, _) -> -(x[1] - 0.02)^2
+        started, evaluations = BioGeoBEARS._plusj_boundary_start(objective, model)
+        @test evaluations == 9
+        @test free_names(started) == ["d", "e", "j"]
+        @test started["j"] ≈ 0.02 atol = 0.01
+        @test param(started, "j").init == started["j"]
+    end
+end
+
 @testset "Founder split weights across evaluations" begin
     B = BioGeoBEARS
     ss = StateSpace(string.(1:5))
@@ -128,6 +140,29 @@ end
     got = action(build(q), t, v)
     expected = sum(exp(-t) * t^k / Float64(factorial(big(k))) for k in 31:40)
     @test got[1] ≈ expected rtol = 1e-13
+end
+
+@testset "Sparse ancestral transitions" begin
+    B = BioGeoBEARS
+    tr = read_tree("((A:0.2,B:1.3):0.7,(C:2.1,D:0.4):1.1);")
+    ss = StateSpace(string.(1:4))
+    tc = zeros(ntips(tr), nstates(ss))
+    tc[1, 2] = tc[2, 3] = tc[3, 5] = tc[4, 9] = 1.0
+    lengths = (branch_length(tr, n) for n in pruning_order(tr))
+    for spec in (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ)
+        m = Model(spec)
+        m["j"] = 0.1
+        q = qmatrix(ss, m)
+        w = cladogenesis_weights(ss, m)
+        @test B._ancestral_transitions(q, lengths) isa B._Uniformization
+        got = ancestral_probs(tr, ss, tc, q, w)
+        ref = ancestral_probs(tr, ss, tc, Matrix(q), w)
+        @test got.downpass.loglik ≈ ref.downpass.loglik atol = 1e-12
+        @test got.branch_top ≈ ref.branch_top atol = 1e-12
+        @test got.branch_bottom ≈ ref.branch_bottom atol = 1e-12
+        @test got.uppass_top ≈ ref.uppass_top atol = 1e-12
+        @test got.uppass_bottom ≈ ref.uppass_bottom atol = 1e-12
+    end
 end
 
 @testset "Linked weights and sparse stratified fits" begin

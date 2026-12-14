@@ -15,7 +15,7 @@ The three model families differ in which daughter ranges they allow at speciatio
 ~~~julia
 models = (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ)
 fits = [fit_model(tree, states, tips, Model(spec)) for spec in models]
-display(summary_table(fits; sort_by = :AICc))
+display(summary_table(fits; sort_by = :AIC))
 ~~~
 
 Compare fits on the same tree, observations, state space and geographic constraints. AICc requires `ntips(tree) > nparams(fit) + 1`. Use AIC when the small-sample correction is undefined, and report which criterion you used.

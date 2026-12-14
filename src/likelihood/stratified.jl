@@ -332,7 +332,10 @@ function _stratified_fit_workspace(tr, ss, tipcl, model, strat, geometry, fixnod
         width = maximum(p -> p.sub === nothing ? 1 : nnodes(p.sub), pieces; init = 1)
         orders = [p.sub === nothing ? Int[] : _fit_order(p.sub) for p in pieces]
         fixed = [p.sub === nothing ? nothing : _piece_fixes(p, keep, fixes) for p in pieces]
-        (; mult, rates = _fit_rates(sub_ss, model, mult), weights = _fit_splits(sub_ss, model, mult),
+        rates = _fit_rates(sub_ss, model, mult)
+        q0 = _fit_qmatrix!(rates, sub_ss, model, mult)
+        transitions = n >= _SPARSE_LIKELIHOOD_MIN_STATES ? _sparse_transitions(q0) : nothing
+        (; mult, rates, transitions, weights = _fit_splits(sub_ss, model, mult),
            orders, fixed, messages = zeros(n, width), totals = zeros(width),
            left = zeros(n), right = zeros(n), node = zeros(n))
     end
@@ -346,8 +349,13 @@ function _stratified_fit_loglikelihood!(buffers, tr, model, geometry)
     for (i, layer) in enumerate(layers)
         ss, keep = geometry.spaces[i], geometry.keeps[i]
         q = _fit_qmatrix!(layer.rates, ss, model, layer.mult)
-        transitions = nstates(ss) >= _SPARSE_LIKELIHOOD_MIN_STATES ?
-                      _sparse_transitions(q) : _TransitionCache(q)
+        transitions = if layer.transitions isa _Uniformization
+            _reuse_sparse_transitions!(layer.transitions, q)
+        elseif nstates(ss) >= _SPARSE_LIKELIHOOD_MIN_STATES
+            _sparse_transitions(q)
+        else
+            _TransitionCache(q)
+        end
         w = _fit_weights!(layer.weights, ss, model, layer.mult)
         rs = row_sums(w, length(keep))
         for (idx, p) in enumerate(geometry.pieces[i])

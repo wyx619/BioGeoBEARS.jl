@@ -2,7 +2,7 @@
 
 [中文](simulation_zh.md) · [Index](README.md) · [Project home](../README.md)
 
-Forward simulation starts from a chosen nonempty root range and generates states along a fixed tree. Use it to explore model predictions or produce simulated observations. It returns node states and the two daughter states at each split. For individual events along branches conditioned on observed tips, see [stochastic mapping](stochastic_mapping.md).
+Forward simulation starts from a chosen nonempty root range and generates states along a fixed tree. The null range is excluded at the root, after each split and at branch tips, even when the state space includes it. Use it to explore model predictions or produce simulated observations. It returns node states and the two daughter states at each split. For individual events along branches conditioned on observed tips, see [stochastic mapping](stochastic_mapping.md).
 
 ~~~julia
 using Random

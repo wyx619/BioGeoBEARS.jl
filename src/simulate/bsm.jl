@@ -332,8 +332,9 @@ Keyword arguments:
 function stochastic_map(tr::BGTree, ss::StateSpace, q::AbstractMatrix,
                         w::CladogenesisWeights, dp::DownpassResult,
                         ap::AncestralProbs; kwargs...)
+    transitions = _downpass_transitions(q, _likelihood_workspace(tr, nstates(ss)))
     return _stochastic_map(tr, ss, w, dp, ap.branch_top[root_node(tr), :],
-                           _TransitionCache(q); kwargs...)
+                           transitions; kwargs...)
 end
 
 function _stochastic_map(tr::BGTree, ss::StateSpace, w::CladogenesisWeights,
@@ -501,8 +502,7 @@ function run_bsm(tr::BGTree, ss::StateSpace, q::AbstractMatrix,
                  seedval::Integer, n_maps::Integer = 50, kwargs...)
     n_maps > 0 || throw(ArgumentError("n_maps must be positive"))
     maps = Vector{BSMResult}(undef, n_maps)
-    lengths = n_maps > 1 ? (branch_length(tr, n) for n in pruning_order(tr)) : nothing
-    transitions = _TransitionCache(q; batch_lengths = lengths)
+    transitions = _downpass_transitions(q, _likelihood_workspace(tr, nstates(ss)))
     root_probs = ap.branch_top[root_node(tr), :]
     jumps = Dict{Int,_JumpRow}()
     local rng

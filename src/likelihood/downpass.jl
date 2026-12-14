@@ -273,10 +273,10 @@ end
 
 function _combine_split!(node, Ll, Lr, w, rs, include_null)
     fill!(node, 0.0)
-    for k in eachindex(w.weight)
+    @inbounds for k in eachindex(w.weight)
         node[w.ancestor[k]] += Ll[w.left[k]] * Lr[w.right[k]] * w.weight[k]
     end
-    for a in eachindex(node)
+    @inbounds for a in eachindex(node)
         if include_null && a == 1
             node[1] = 0.0             # the null range never speciates
             continue

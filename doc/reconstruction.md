@@ -2,7 +2,7 @@
 
 [中文](reconstruction_zh.md) · [Index](README.md) · [Project home](../README.md)
 
-Request `calc_ancprobs = true` in `fit_model`, then use `ancprobs(fit)`. The `branch_top` rows describe states at nodes. The `branch_bottom` rows describe states at the parent end of each incoming branch, after the parent's split. The root has no incoming branch. Both matrices use Julia's one-based node and state indices.
+Request `calc_ancprobs = true` in `fit_model`, then use `ancprobs(fit)`. The `branch_top` rows describe states at nodes. The `branch_bottom` rows describe states at the parent end of each incoming branch, after the parent's split. The root has no incoming branch, so its entire `branch_bottom` row is `NaN`. Both matrices use Julia's one-based node and state indices.
 
 ~~~julia
 probabilities = ancprobs(fit)

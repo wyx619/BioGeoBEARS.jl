@@ -2,7 +2,7 @@
 
 [中文](README_zh.md) · [Documentation index](../README.md)
 
-Run these commands from the checkout root after calling `Pkg.instantiate()` in the repository environment. Each script runs independently and prints its results to the terminal.
+Run these commands from the checkout root after calling `Pkg.instantiate()` in the repository environment. Each script uses in-memory synthetic inputs, runs independently and prints its results to the terminal.
 
 ~~~text
 julia --project=. doc/examples/01_model_fitting.jl

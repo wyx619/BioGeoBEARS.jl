@@ -1,6 +1,6 @@
 # 常见问题
 
-[English](troubleshooting.md) · [目录](README_zh.md) · [项目首页](../README.md)
+[English](troubleshooting.md) · [目录](README_zh.md) · [项目首页](../README_zh.md)
 
 | 现象 | 检查项 |
 | --- | --- |

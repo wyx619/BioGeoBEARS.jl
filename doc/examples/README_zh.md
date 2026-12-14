@@ -2,7 +2,7 @@
 
 [English](README.md) · [文档目录](../README_zh.md)
 
-在仓库环境执行 `Pkg.instantiate()` 后，从仓库根目录运行这些命令。每个脚本都可独立运行，直接在终端显示结果。
+在仓库环境执行 `Pkg.instantiate()` 后，从仓库根目录运行这些命令。每个脚本都使用内存中的合成输入，可独立运行并直接在终端显示结果。
 
 ~~~text
 julia --project=. doc/examples/01_model_fitting.jl

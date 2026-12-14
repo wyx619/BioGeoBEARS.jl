@@ -27,6 +27,16 @@ function Base.show(io::IO, a::AncestralProbs)
           size(a.branch_top, 2), " states, loglik = ", a.downpass.loglik)
 end
 
+# Large sparse rate matrices use transition actions; dense inputs and small
+# state spaces retain the matrix cache used by the historical path.
+function _ancestral_transitions(q::AbstractMatrix, lengths)
+    if q isa SparseMatrixCSC{Float64,Int} &&
+       size(q, 1) >= _SPARSE_LIKELIHOOD_MIN_STATES
+        return _sparse_transitions(q)
+    end
+    return _TransitionCache(q; batch_lengths = lengths)
+end
+
 """
     ancestral_probs(tr, ss, tipcl, q, w; kwargs...) -> AncestralProbs
 
@@ -45,7 +55,7 @@ function ancestral_probs(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                          rootedge::Bool = false,
                          fixnode = nothing, fixlikes = nothing)
     lengths = (branch_length(tr, n) for n in pruning_order(tr))
-    transitions = _TransitionCache(q; batch_lengths = lengths)
+    transitions = _ancestral_transitions(q, lengths)
     dp = _downpass(tr, ss, tipcl, w, transitions; min_branchlength = min_branchlength,
                    rootedge = rootedge, fixnode = fixnode, fixlikes = fixlikes)
     nn = nnodes(tr)
@@ -79,8 +89,8 @@ function ancestral_probs(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
             _uppass_child!(view(uppass_bottom, anc, :), split, view(uppass_top, mother, :),
                            view(dp.branch_bottom, sister, :), !sister_is_left)
             # 3. forward exponentiation up to the focal node
-            uppass_top[anc, :] .= _apply_transition_transpose(
-                transitions, branch_length(tr, anc), uppass_bottom[anc, :])
+            _apply_transition_transpose!(view(uppass_top, anc, :), transitions,
+                                         branch_length(tr, anc), uppass_bottom[anc, :])
         end
 
         # 4. propagate to the tips.  The tip's own uppass probability is the
@@ -89,14 +99,14 @@ function ancestral_probs(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
         if is_tip(tr, l)
             _uppass_child!(view(uppass_bottom, l, :), split, view(uppass_top, anc, :),
                            view(dp.branch_bottom, r, :), true)
-            uppass_top[l, :] .= _apply_transition_transpose(
-                transitions, branch_length(tr, l), uppass_bottom[l, :])
+            _apply_transition_transpose!(view(uppass_top, l, :), transitions,
+                                         branch_length(tr, l), uppass_bottom[l, :])
         end
         if is_tip(tr, r)
             _uppass_child!(view(uppass_bottom, r, :), split, view(uppass_top, anc, :),
                            view(dp.branch_bottom, l, :), false)
-            uppass_top[r, :] .= _apply_transition_transpose(
-                transitions, branch_length(tr, r), uppass_bottom[r, :])
+            _apply_transition_transpose!(view(uppass_top, r, :), transitions,
+                                         branch_length(tr, r), uppass_bottom[r, :])
         end
 
         # R applies the fixed likelihoods to the uppass at the END of the node's

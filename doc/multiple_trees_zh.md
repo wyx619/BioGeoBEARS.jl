@@ -1,6 +1,6 @@
 # 多树分析
 
-[English](multiple_trees.md) · [目录](README_zh.md) · [项目首页](../README.md)
+[English](multiple_trees.md) · [目录](README_zh.md) · [项目首页](../README_zh.md)
 
 在每棵树上使用相同的状态空间和候选模型。末端观测可共用，也可逐树提供。使用分层分析时，通过 `stratifications` 传入共用的 `Stratification`，或每棵树各自的设置向量。
 

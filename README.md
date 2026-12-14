@@ -13,6 +13,7 @@ The implementation is based on BioGeoBEARS 1.1.4 for R.
 - Maximum-likelihood fitting, ancestral-state probabilities, AIC and AICc.
 - Time-stratified dispersal and geographic constraints, including fossil tips.
 - Biogeographic stochastic mapping, source-area sampling, and event summaries.
+- Parallel batch stochastic mapping with shared preparation.
 - Multi-tree fitting and ancestral-probability summaries.
 - Forward simulation of node states on a fixed tree.
 - Optional global search followed by local optimization.
@@ -51,7 +52,7 @@ tiplikes = tip_condlikes(tree, tips; max_range_size = 2)
 models = (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ)
 fits = [fit_model(tree, states, tiplikes, Model(model); calc_ancprobs = true)
         for model in models]
-comparison = summary_table(fits; sort_by = :AICc)
+comparison = summary_table(fits; sort_by = :AIC)
 ```
 
 ## Time-Stratified Mapping

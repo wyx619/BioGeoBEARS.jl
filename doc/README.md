@@ -13,8 +13,8 @@
 | [Fossils and imperfect detection](fossils.md) | Fossil placement, uncertain ranges and detection counts |
 | [Analysis across trees](multiple_trees.md) | Fit and summarize across sampled trees |
 | [Forward simulation](simulation.md) | Simulate states from a known root range |
-| [API conventions](api.md) | Function signatures and result conventions |
+| [API reference](api.md) | Public functions grouped by workflow |
 | [Troubleshooting](troubleshooting.md) | Common input and analysis issues |
-| [Runnable examples](examples/README.md) | Complete scripts using bundled data |
+| [Runnable examples](examples/README.md) | Complete scripts using in-memory synthetic data |
 
 For a first analysis, follow [Getting started](quickstart.md) and [Model fitting](fitting.md). To analyze changing geography, continue with [Time stratification](stratification.md) and [Stochastic mapping](stochastic_mapping.md). The guides are Markdown files rendered directly by GitHub.

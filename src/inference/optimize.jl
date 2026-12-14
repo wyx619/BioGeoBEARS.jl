@@ -82,6 +82,9 @@ Keyword arguments:
 * `ftol_rel`, `xtol_rel` — relative stopping tolerances (default `1e-10`, `0`)
 * `nstarts` — number of starting points (default 1)
 * `rng` — RNG for the extra starting points
+* DIVALIKE+J and BAYAREALIKE+J single-start fits first scan a small logarithmic
+  `j` grid at the lower `d/e` bounds, then start the local optimiser from the
+  best point; `nfevals` includes those grid evaluations.
 * `calc_ancprobs` — also compute marginal ancestral probabilities at the optimum
 * `penalty` — log-likelihood substituted when the calculation returns a
   non-finite value, so the optimiser can back away from that region (R's
@@ -110,7 +113,8 @@ function fit_model(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
     return _fit_model(objective, ancprobs_fn, model, ntips(tr);
                       algorithms = algorithms, maxeval = maxeval,
                       ftol_rel = ftol_rel, xtol_rel = xtol_rel,
-                      nstarts = nstarts, rng = rng, global_maxeval = global_maxeval)
+                      nstarts = nstarts, rng = rng, global_maxeval = global_maxeval,
+                      boundary_start = true)
 end
 
 """
@@ -155,11 +159,39 @@ function fit_model(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
     return _fit_model(objective, ancprobs_fn, model, ntips(tr);
                       algorithms = algorithms, maxeval = maxeval,
                       ftol_rel = ftol_rel, xtol_rel = xtol_rel,
-                      nstarts = nstarts, rng = rng, global_maxeval = global_maxeval)
+                      nstarts = nstarts, rng = rng, global_maxeval = global_maxeval,
+                      boundary_start = true)
+end
+
+function _plusj_boundary_start(objective, model::Model)
+    model_name(model) in ("DIVALIKE+J", "BAYAREALIKE+J") || return model, 0
+    free_names(model) == ["d", "e", "j"] || return model, 0
+
+    boundary = deepcopy(model)
+    set_param!(boundary, "d"; kind = "fixed", est = param(boundary, "d").lower)
+    set_param!(boundary, "e"; kind = "fixed", est = param(boundary, "e").lower)
+    jlo = param(boundary, "j").lower
+    jhi = param(boundary, "j").upper
+    grid = 10 .^ range(log10(jlo), log10(jhi); length = 9)
+
+    best_j = grid[1]
+    best_ll = -Inf
+    for j in grid
+        ll = objective([j], boundary)
+        if ll > best_ll
+            best_ll = ll
+            best_j = j
+        end
+    end
+
+    started = deepcopy(model)
+    set_param!(started, "j"; init = best_j, est = best_j)
+    return started, length(grid)
 end
 
 function _fit_model(objective, ancprobs_fn, model::Model, ntip::Int;
-                    algorithms, maxeval, ftol_rel, xtol_rel, nstarts, rng, global_maxeval)
+                    algorithms, maxeval, ftol_rel, xtol_rel, nstarts, rng, global_maxeval,
+                    boundary_start = false)
     nfree = count(p -> p.kind == "free", model.params)
     nfree > 0 || throw(ArgumentError("model $(model_name(model)) has no free parameters"))
     isempty(algorithms) && throw(ArgumentError("algorithms must not be empty"))
@@ -177,7 +209,12 @@ function _fit_model(objective, ancprobs_fn, model::Model, ntip::Int;
     best_ret = :FAILURE
     best_nfev = 0
 
-    starts = _start_values(model, nstarts, rng)
+    start_model = model
+    boundary_evals = 0
+    if boundary_start && nstarts == 1 && global_maxeval == 0
+        start_model, boundary_evals = _plusj_boundary_start(objective, model)
+    end
+    starts = _start_values(start_model, nstarts, rng)
     if global_maxeval > 0
         all(isfinite, lo) && all(isfinite, hi) && all(lo .< hi) ||
             throw(ArgumentError("global search requires finite, distinct parameter bounds"))
@@ -226,7 +263,7 @@ function _fit_model(objective, ancprobs_fn, model::Model, ntip::Int;
     return BGBFit(fitted, best_ll, ntip;
                   converged = best_ret in _CONVERGED_CODES,
                   algorithm = best_alg,
-                  nfevals = best_nfev,
+                  nfevals = best_nfev + boundary_evals,
                   message = String(best_ret),
                   ancprobs = anc)
 end

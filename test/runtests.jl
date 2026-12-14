@@ -17,6 +17,7 @@ maxabs(a, b) = maximum(abs.(a .- b))
 
 @testset "BioGeoBEARS.jl" begin
     include("workflow.jl")
+    include("simulate/parallel.jl")
     include("fossil_boundaries.jl")
     @testset "M0 package skeleton" begin
         @test BioGeoBEARS isa Module
@@ -41,6 +42,7 @@ maxabs(a, b) = maximum(abs.(a .- b))
             "io/phylip.jl",
             "io/config.jl",
             "simulate/bsm.jl",
+            "simulate/parallel.jl",
             "simulate/events.jl",
             "plot/recipes.jl",
         ]

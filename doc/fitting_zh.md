@@ -1,6 +1,6 @@
 # 模型拟合与比较
 
-[English](fitting.md) · [目录](README_zh.md) · [项目首页](../README.md)
+[English](fitting.md) · [目录](README_zh.md) · [项目首页](../README_zh.md)
 
 三类模型的区别在于物种分化时允许哪些子代分布区。每类模型都有一个 +J 版本，用权重 `j` 加入奠基者事件。
 
@@ -15,7 +15,7 @@
 ~~~julia
 models = (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ)
 fits = [fit_model(tree, states, tips, Model(spec)) for spec in models]
-display(summary_table(fits; sort_by = :AICc))
+display(summary_table(fits; sort_by = :AIC))
 ~~~
 
 在相同的树、观测、状态空间和地理约束下比较模型。AICc 要求 `ntips(tree) > nparams(fit) + 1`。若小样本校正无定义，使用 AIC 并注明比较准则。

@@ -207,6 +207,25 @@ function _sparse_transitions(q::SparseMatrixCSC{Float64,Int})
                            zeros(n), zeros(n), zeros(n), nothing)
 end
 
+function _reuse_sparse_transitions!(action::_Uniformization,
+                                     q::SparseMatrixCSC{Float64,Int})
+    rate = maximum(abs, nonzeros(q); init = 0.0)
+    if size(action.shifted) == size(q) && nnz(action.shifted) == nnz(q) &&
+       rowvals(action.shifted) == rowvals(q) && colptr(action.shifted) == colptr(q)
+        copyto!(action.shifted, q)
+        @inbounds for i in axes(q, 1)
+            action.shifted[i, i] += rate
+        end
+    else
+        action.shifted = q + rate * I
+    end
+    rate > 0 && (nonzeros(action.shifted) ./= rate)
+    action.q = q
+    action.rate = rate
+    action.shiftedT = nothing
+    return action
+end
+
 function _dense_fallback!(dest, action::_Uniformization, t, v)
     if action.fallback === nothing
         action.fallback = _TransitionCache(action.q)

@@ -10,6 +10,7 @@ BioGeoBEARS.jl 是一个用于历史生物地理学分析的 Julia 软件包，�
 - 支持最大似然拟合、祖先分布区概率以及 AIC 和 AICc 模型比较。
 - 支持时间分层的扩散和地理约束，也可纳入化石末端。
 - 支持生物地理随机映射、扩散源区抽样和事件汇总。
+- 支持共享准备数据的并行批量随机映射。
 - 支持多树拟合，并按类群汇总祖先分布区概率。
 - 支持在给定树上正向模拟节点状态。
 - 可选用全局搜索，再对搜索结果做局部优化。
@@ -27,7 +28,7 @@ Pkg.add(url = "https://github.com/wyx619/BioGeoBEARS.jl")
 
 ## 快速开始
 
-以下代码使用内存中的小树和地理分布数据拟合六种模型，并按 AICc 比较。
+以下代码使用内存中的小树和地理分布数据拟合六种模型，并按 AIC 比较。该四末端示例不满足 +J 模型的 AICc 样本量要求。
 
 ```julia
 using BioGeoBEARS
@@ -45,7 +46,7 @@ tiplikes = tip_condlikes(tree, tips; max_range_size = 2)
 models = (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ)
 fits = [fit_model(tree, states, tiplikes, Model(model); calc_ancprobs = true)
         for model in models]
-comparison = summary_table(fits; sort_by = :AICc)
+comparison = summary_table(fits; sort_by = :AIC)
 ```
 
 ## 分层随机映射

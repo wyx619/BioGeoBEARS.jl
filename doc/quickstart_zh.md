@@ -1,6 +1,6 @@
 # 入门指南
 
-[English](quickstart.md) · [目录](README_zh.md) · [项目首页](../README.md)
+[English](quickstart.md) · [目录](README_zh.md) · [项目首页](../README_zh.md)
 
 需要 Julia 1.10 或更高版本。建议为分析建立独立环境。
 
