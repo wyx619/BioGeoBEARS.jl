@@ -27,16 +27,19 @@ Pkg.add(url = "https://github.com/wyx619/BioGeoBEARS.jl")
 
 ## 快速开始
 
-在仓库根目录运行以下代码，使用附带的 Psychotria 数据拟合六种模型，并按 AICc 比较。
+以下代码使用内存中的小树和地理分布数据拟合六种模型，并按 AICc 比较。
 
 ```julia
 using BioGeoBEARS
 
-data = joinpath("test", "data", "psychotria_m0strat")
-tree = read_tree(joinpath(data, "Psychotria_5.2.newick"))
-tips = read_lagrange_phylip(joinpath(data, "Psychotria_geog.data"))
-states = StateSpace(tips.areanames; max_range_size = 4)
-tiplikes = tip_condlikes(tree, tips; max_range_size = 4)
+tree = read_tree("((a:1,b:1):1,(c:1,d:1):1);")
+tips = TipRanges(
+    ["a", "b", "c", "d"],
+    ["A", "B", "C"],
+    ['1' '0' '0'; '0' '1' '0'; '0' '0' '1'; '1' '1' '0'],
+)
+states = StateSpace(tips.areanames; max_range_size = 2)
+tiplikes = tip_condlikes(tree, tips; max_range_size = 2)
 
 models = (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ)
 fits = [fit_model(tree, states, tiplikes, Model(model); calc_ancprobs = true)
@@ -50,8 +53,8 @@ comparison = summary_table(fits; sort_by = :AICc)
 
 ```julia
 strata = Stratification(
-    timesfn = joinpath(data, "timeperiods.txt"),
-    areas_allowed_fn = joinpath(data, "areas_allowed_all1s.txt"),
+    [0.5, 1.5, 3.0];
+    areas_allowed = [trues(3, 3), trues(3, 3), trues(3, 3)],
 )
 fit = fit_model(tree, states, tiplikes, Model(:DEC), strata; calc_ancprobs = true)
 maps, rng = run_bsm(tree, states, fit.model, strata, tiplikes;
@@ -71,4 +74,4 @@ counts = count_ana_clado_events(tables, states)
 
 ## 许可证
 
-GPL-3.0。
+GPL-3.0。完整条款见 [LICENSE](LICENSE)。

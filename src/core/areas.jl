@@ -59,7 +59,18 @@ Base.getindex(ss::StateSpace, i::Integer) = ss.states[i]
 Base.iterate(ss::StateSpace, args...) = iterate(ss.states, args...)
 Base.eltype(::Type{StateSpace}) = Vector{Int}
 
+"""
+    nareas(x) -> Int
+
+Number of geographic areas in a state space, tip-range table or detection table.
+"""
 nareas(ss::StateSpace) = length(ss.areanames)
+
+"""
+    nstates(ss::StateSpace) -> Int
+
+Number of states in `ss`.
+"""
 nstates(ss::StateSpace) = length(ss.states)
 
 """
@@ -177,6 +188,11 @@ struct TipRanges
     end
 end
 
+"""
+    ntips(x) -> Int
+
+Number of tips or OTUs represented by `x`.
+"""
 ntips(tips::TipRanges) = length(tips.tipnames)
 nareas(tips::TipRanges) = length(tips.areanames)
 
@@ -188,6 +204,11 @@ nareas(tips::TipRanges) = length(tips.areanames)
 tip_range(tips::TipRanges, i::Integer) =
     findall(==('1'), view(tips.data, i, :))
 
+"""
+    has_ambiguity(tips, i) -> Bool
+
+Whether row `i` of a tip-range table contains an ambiguous `'?'` area.
+"""
 has_ambiguity(tips::TipRanges, i::Integer) = any(==('?'), view(tips.data, i, :))
 
 function Base.show(io::IO, tips::TipRanges)

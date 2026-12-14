@@ -33,17 +33,74 @@ struct BGTree
     root_edge::Float64
 end
 
+"""
+    ntips(tr) -> Int
+
+Number of tip nodes in `tr`.
+"""
 ntips(tr::BGTree) = tr.ntip
+
+"""
+    nnodes(tr) -> Int
+
+Total number of nodes, including tips, internal nodes and the root.
+"""
 nnodes(tr::BGTree) = tr.ntip + tr.nnode
+
+"""
+    root_node(tr) -> Int
+
+Node index of the root.
+"""
 root_node(tr::BGTree) = tr.ntip + 1
 
+"""
+    is_tip(tr, i) -> Bool
+
+Whether node `i` is a tip.
+"""
 is_tip(tr::BGTree, i::Integer) = 1 <= i <= tr.ntip
+
+"""
+    is_internal(tr, i) -> Bool
+
+Whether node `i` is a non-root internal node.
+"""
 is_internal(tr::BGTree, i::Integer) = tr.ntip < i <= nnodes(tr)
+
+"""
+    is_root(tr, i) -> Bool
+
+Whether node `i` is the root.
+"""
 is_root(tr::BGTree, i::Integer) = i == root_node(tr)
 
+"""
+    parent_node(tr, i) -> Int
+
+Parent of node `i`; the root has parent `0`.
+"""
 parent_node(tr::BGTree, i::Integer) = tr.parent[i]
+
+"""
+    left_child(tr, i) -> Int
+
+Left child of internal node `i`.
+"""
 left_child(tr::BGTree, i::Integer) = tr.left[i]
+
+"""
+    right_child(tr, i) -> Int
+
+Right child of internal node `i`.
+"""
 right_child(tr::BGTree, i::Integer) = tr.right[i]
+
+"""
+    branch_length(tr, i) -> Float64
+
+Length of the branch from node `i` to its parent.
+"""
 branch_length(tr::BGTree, i::Integer) = tr.edge_length[i]
 
 """

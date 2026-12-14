@@ -12,12 +12,10 @@ using BioGeoBEARS, Test, Random
     @test fit.model["d"] ≈ 3.2 atol = 1e-4
     @test model["d"] == 0.2
 
-    data = joinpath(@__DIR__, "..", "validation", "data")
-    tr = read_tree(joinpath(data, "bsm_balanced.newick"))
-    tips = read_lagrange_phylip(joinpath(data, "bsm_small.data"))
-    ss = StateSpace(tips.areanames; max_range_size = 3)
-    strat = Stratification(timesfn = joinpath(data, "bsm_small_times.txt"),
-                           areas_allowed_fn = joinpath(data, "bsm_small_areas.txt"))
+    tr = synthetic_tree()
+    tips = synthetic_tips()
+    ss = StateSpace(tips.areanames; max_range_size = 2)
+    strat = synthetic_stratification()
     options = (algorithms = (:LN_BOBYQA,), maxeval = 100, calc_ancprobs = true)
     localfit = fit_model(tr, ss, tips, Model(:DEC), strat; options...)
     globalfit = fit_model(tr, ss, tips, Model(:DEC), strat; options..., global_maxeval = 100)

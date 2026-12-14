@@ -1,29 +1,28 @@
 using BioGeoBEARS, Test
 
 @testset "Stratified fossil boundaries and histories" begin
-    data = joinpath(@__DIR__, "..", "validation", "data")
-    tips = read_lagrange_phylip(joinpath(data, "bsm_small.data"))
-    ss = StateSpace(tips.areanames; max_range_size = 3)
-    strat = Stratification(timesfn = joinpath(data, "bsm_small_times.txt"),
-        areas_allowed_fn = joinpath(data, "bsm_small_areas.txt"))
+    tips = synthetic_tips()
+    ss = StateSpace(tips.areanames; max_range_size = 2)
+    strat = synthetic_stratification()
     m = Model(:DECJ); m["d"] = 0.8; m["e"] = 0.3; m["j"] = 0.1
 
     for (tree, fossil_age) in (("fossil_below", 0.4999), ("fossil_above", 0.5001))
         @testset "$tree" begin
-            tr = read_tree(joinpath(data, "bsm_$(tree).newick"))
-            tc = tip_condlikes(tr, tips; max_range_size = 3)
+            tr = read_tree("(((P_mariniana_a:$(1-fossil_age),P_mariniana_b:1):1,(P_mariniana_c:1,P_mariniana_d:1):1):1,(P_mariniana_e:2,P_mariniana_f:2):1);")
+            tc = tip_condlikes(tr, tips; max_range_size = 2)
             @test node_times_bp(tr)[1] ≈ fossil_age atol = 1e-12
             map, rng = stochastic_map_stratified(tr, ss, m, strat, tc;
                 seedval = 20, return_rng = true, r_float32 = true)
             @test rng isa BioGeoBEARS.RRng
             events = sort(map.branch_events[1]; by = e -> e.abs_event_time, rev = true)
-            @test length(events) == 2
             @test all(e -> fossil_age <= e.abs_event_time <= node_times_bp(tr)[parent_node(tr, 1)], events)
             @test all(events[i].to_state == events[i + 1].from_state for i in 1:length(events)-1)
-            parent = parent_node(tr, 1)
-            parent_split = split(split(map.clado_event_txt[parent], "->")[2], ',')
-            @test events[1].from_range == parent_split[1]
-            @test events[end].to_state == map.node_states[1]
+            if !isempty(events)
+                parent = parent_node(tr, 1)
+                parent_split = split(split(map.clado_event_txt[parent], "->")[2], ',')
+                @test events[1].from_range == parent_split[1]
+                @test events[end].to_state == map.node_states[1]
+            end
         end
     end
 

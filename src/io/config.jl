@@ -132,6 +132,12 @@ two options mean different things to the model, not because the format differs.
 """
 read_areas_allowed(path::AbstractString) = _read_matrix_blocks(path, "areas_allowed")
 
+"""
+    read_areas_adjacency(path) -> Vector{Matrix{Float64}}
+
+Read 1/0 adjacency matrices, one per time period, using the same block format as
+`read_areas_allowed`.
+"""
 read_areas_adjacency(path::AbstractString) = _read_matrix_blocks(path, "areas_adjacency")
 
 function _read_matrix_blocks(path::AbstractString, what::AbstractString)

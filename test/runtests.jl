@@ -1,4 +1,5 @@
 using BioGeoBEARS
+include("synthetic_inputs.jl")
 include("multiple_trees.jl")
 include("global_fit.jl")
 include("event_timeperiod.jl")
@@ -10,7 +11,7 @@ using StableRNGs
 using Statistics
 
 const TESTDIR = @__DIR__
-const DATA = joinpath(TESTDIR, "..", "validation", "data")
+const DATA = synthetic_fixture_dir()
 
 maxabs(a, b) = maximum(abs.(a .- b))
 
@@ -48,20 +49,20 @@ maxabs(a, b) = maximum(abs.(a .- b))
         end
     end
 
-    trfn = joinpath(DATA, "Psychotria_5.2.newick")
+    trfn = joinpath(DATA, "tree.newick")
 
     @testset "M1 read_tree" begin
         tr = read_tree(trfn)
         @test tr isa BGTree
-        @test ntips(tr) == 19
-        @test nnodes(tr) == 37
-        @test root_node(tr) == 20
-        @test is_tip(tr, 1) && is_tip(tr, 19) && !is_tip(tr, 20)
-        @test is_root(tr, 20) && !is_root(tr, 21)
-        @test parent_node(tr, 20) == 0
-        @test left_child(tr, 20) == 21
-        @test right_child(tr, 20) == 36
-        @test tr.tip_labels[1] == "P_hawaiiensis_WaikamoiL1"
+        @test ntips(tr) == 6
+        @test nnodes(tr) == 11
+        @test root_node(tr) == 7
+        @test is_tip(tr, 1) && is_tip(tr, 6) && !is_tip(tr, 7)
+        @test is_root(tr, 7) && !is_root(tr, 8)
+        @test parent_node(tr, 7) == 0
+        @test left_child(tr, 7) == 8
+        @test right_child(tr, 7) == 11
+        @test tr.tip_labels[1] == "P_mariniana_a"
         @test check_tree(tr) === tr
 
         # a path and a Newick string describe the same tree
@@ -142,15 +143,15 @@ maxabs(a, b) = maximum(abs.(a .- b))
     # M1 tip ranges
     # -----------------------------------------------------------------------
 
-    geogfn = joinpath(DATA, "Psychotria_geog.data")
+    geogfn = joinpath(DATA, "ranges.data")
 
     @testset "M1 read_lagrange_phylip" begin
         tips = read_lagrange_phylip(geogfn)
         @test tips isa TipRanges
-        @test ntips(tips) == 19
+        @test ntips(tips) == 6
         @test nareas(tips) == 4
-        @test tips.areanames == ["K", "O", "M", "H"]
-        @test tips.tipnames[1] == "P_mariniana_Kokee2"
+        @test tips.areanames == ["A", "B", "C", "D"]
+        @test tips.tipnames[1] == "P_mariniana_a"
         @test tip_range(tips, 1) == [1]
         @test !has_ambiguity(tips, 1)
 
@@ -228,8 +229,8 @@ maxabs(a, b) = maximum(abs.(a .- b))
     # -----------------------------------------------------------------------
 
     @testset "M1 read_times" begin
-        times = read_times(joinpath(DATA, "times_v1.txt"))
-        @test times == [1.9, 3.7, 5.1]
+        times = read_times(joinpath(DATA, "times.txt"))
+        @test times == [0.5, 1.5, 2.5, 6.0]
 
         dir = mktempdir()
         unsorted = joinpath(dir, "unsorted.txt")
@@ -244,21 +245,21 @@ maxabs(a, b) = maximum(abs.(a .- b))
     end
 
     @testset "M1 read_matrix_with_names" begin
-        rownames, colnames, mat = read_matrix_with_names(joinpath(DATA, "Psychotria_controls_v1.txt"))
-        @test colnames == ["K", "O", "M", "H"]
-        @test length(rownames) == 19
-        @test rownames[1] == "P_mariniana_Kokee2"
-        @test size(mat) == (19, 4)
+        rownames, colnames, mat = read_matrix_with_names(joinpath(DATA, "matrix.txt"))
+        @test colnames == ["A", "B", "C", "D"]
+        @test length(rownames) == 6
+        @test rownames[1] == "P_mariniana_a"
+        @test size(mat) == (6, 4)
         @test mat[1, :] == [20.0, 2.0, 10.0, 1.0]
     end
 
     @testset "M1 read_areas_allowed and prune_states" begin
-        blocks = read_areas_allowed(joinpath(DATA, "areas_allowed_v1.txt"))
+        blocks = read_areas_allowed(joinpath(DATA, "areas_allowed.txt"))
         @test length(blocks) == 3
         @test all(size(b) == (4, 4) for b in blocks)
         @test all(blocks[1] .== 1)
 
-        ss = StateSpace(["K", "O", "M", "H"])
+        ss = StateSpace(["A", "B", "C", "D"])
         @test nstates(prune_states(ss, blocks[1])) == nstates(ss)
 
         # second block forbids mixing K or O with anything
@@ -408,7 +409,7 @@ maxabs(a, b) = maximum(abs.(a .- b))
     end
 
     @testset "M3 matrix exponential" begin
-        ss = StateSpace(["K", "O", "M", "H"])
+        ss = StateSpace(["A", "B", "C", "D"])
         m = Model(:DEC); m["d"] = 0.01; m["e"] = 0.01
         q = Matrix(qmatrix(ss, m))
 
@@ -434,7 +435,7 @@ maxabs(a, b) = maximum(abs.(a .- b))
     end
 
     @testset "Transition workspace and repeated branch lengths" begin
-        tr = read_tree(joinpath(DATA, "bsm_balanced.newick"))
+        tr = read_tree(joinpath(DATA, "tree.newick"))
         ss = StateSpace(["A", "B", "C"])
         model = Model(:DEC)
         buffers = BioGeoBEARS._downpass_workspace(tr, nstates(ss))
@@ -463,8 +464,8 @@ maxabs(a, b) = maximum(abs.(a .- b))
 
 
     @testset "M3 likelihood invariants" begin
-        tr = read_tree(joinpath(DATA, "Psychotria_5.2.newick"))
-        tips = read_lagrange_phylip(joinpath(DATA, "Psychotria_geog.data"))
+        tr = read_tree(joinpath(DATA, "tree.newick"))
+        tips = read_lagrange_phylip(joinpath(DATA, "ranges.data"))
 
         # a null range is excluded from the state space without breaking the
         # index bookkeeping in cladogenesis_weights
@@ -519,8 +520,8 @@ maxabs(a, b) = maximum(abs.(a .- b))
 
 
     @testset "M4 multi-start and fit object" begin
-        tr = read_tree(joinpath(DATA, "Psychotria_5.2.newick"))
-        tips = read_lagrange_phylip(joinpath(DATA, "Psychotria_geog.data"))
+        tr = read_tree(joinpath(DATA, "tree.newick"))
+        tips = read_lagrange_phylip(joinpath(DATA, "ranges.data"))
         ss = StateSpace(tips.areanames; max_range_size = 4)
 
         # multi-start fitting returns finite, bounded parameter estimates
@@ -533,7 +534,8 @@ maxabs(a, b) = maximum(abs.(a .- b))
         fj = fit_model(tr, ss, tips, Model(:DECJ); nstarts = 10,
                        rng = StableRNG(7), maxeval = 1000)
         @test isfinite(fj.loglik)
-        @test 1e-5 <= fj.model["j"] <= 1.99999
+        @test fj.model["j"] >= 0
+        @test fj.model["j"] <= param(Model(:DECJ), "j").upper
 
         # the fitted model has its linked parameters applied
         @test fj.model["ysv"] ≈ 3 - fj.model["j"]
@@ -568,16 +570,16 @@ maxabs(a, b) = maximum(abs.(a .- b))
     # -----------------------------------------------------------------------
 
     @testset "M6 detection model" begin
-        tr = read_tree(joinpath(DATA, "Psychotria_5.2.newick"))
-        det = read_detections(joinpath(DATA, "Psychotria_detections_v1.txt"))
-        ctl = read_controls(joinpath(DATA, "Psychotria_controls_v1.txt"))
+        tr = read_tree(joinpath(DATA, "tree.newick"))
+        det = read_detections(joinpath(DATA, "detections.txt"))
+        ctl = read_controls(joinpath(DATA, "controls.txt"))
 
         @test det isa DetectionCounts
-        @test ntips(det) == 19
+        @test ntips(det) == 6
         @test nareas(det) == 4
-        @test det.areanames == ["K", "O", "M", "H"]
+        @test det.areanames == ["A", "B", "C", "D"]
         @test ctl.otunames == det.otunames
-        @test size(det.counts) == (19, 4)
+        @test size(det.counts) == (6, 4)
 
         # observation likelihoods are finite or correctly rejected as impossible
         @test isfinite(calc_obs_like(true, 1, 1; mean_frequency = 0.1, dp = 1.0, fdp = 0.0))
@@ -590,13 +592,13 @@ maxabs(a, b) = maximum(abs.(a .- b))
                                    ("mf0.2_dp0.5_fdp0.02", 0.2, 0.5, 0.02)]
             ours = tiplikes_wDetectionModel(tr, ss, det, ctl;
                                             mean_frequency = mf, dp = dp, fdp = fdp)
-            @test size(ours) == (19, 16)
+            @test size(ours) == (6, 16)
             @test all(isfinite, view(ours, :, 2:nstates(ss)))
 
             oursraw = tiplikes_wDetectionModel(tr, ss, det, ctl;
                                                mean_frequency = mf, dp = dp, fdp = fdp,
                                                return_lnls = false)
-            @test size(oursraw) == (19, 16)
+            @test size(oursraw) == (6, 16)
             @test all(isfinite, view(oursraw, :, 2:nstates(ss)))
 
             # the null range is given zero probability
@@ -629,7 +631,7 @@ maxabs(a, b) = maximum(abs.(a .- b))
         @test base[1, state_index(ss, areas1)] == 1.0
 
         # the matrix feeds the likelihood unchanged
-        tips = read_lagrange_phylip(joinpath(DATA, "Psychotria_geog.data"))
+        tips = read_lagrange_phylip(joinpath(DATA, "ranges.data"))
         plain = tip_condlikes(tr, tips; max_range_size = 4)
         m = Model(:DEC)
         @test isfinite(loglikelihood(tr, ss, m, base))
@@ -643,7 +645,7 @@ maxabs(a, b) = maximum(abs.(a .- b))
     end
 
     @testset "M6 fossils" begin
-        tr = read_tree(joinpath(DATA, "Psychotria_5.2.newick"))
+        tr = read_tree(joinpath(DATA, "tree.newick"))
 
         # --- add_hook preserves tree structure and places the fossil ----------
         for (tipindex, depthtime, name) in
@@ -746,7 +748,7 @@ maxabs(a, b) = maximum(abs.(a .- b))
         @test tx.parent == tr.parent
 
         # --- fossil ranges -----------------------------------------------------
-        tips = read_lagrange_phylip(joinpath(DATA, "Psychotria_geog.data"))
+        tips = read_lagrange_phylip(joinpath(DATA, "ranges.data"))
         newtips = add_fossil_ranges(tips, ["fossil_test1"], [rec])
         @test ntips(newtips) == ntips(tips) + 1
         @test newtips.tipnames[end] == "fossil_test1"

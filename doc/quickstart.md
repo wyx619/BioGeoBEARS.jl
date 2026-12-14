@@ -14,15 +14,18 @@ For a local checkout, use `Pkg.develop(path = "/path/to/BioGeoBEARS.jl")` in tha
 
 ## First analysis
 
-Run this from the repository root to use the bundled six-tip data. Start Julia with `julia --project=.` after running `Pkg.instantiate()` in the checkout.
+Run this from the repository root with a small in-memory tree and range matrix. Start Julia with `julia --project=.` after running `Pkg.instantiate()` in the checkout.
 
 ~~~julia
 using BioGeoBEARS
 
-data = joinpath("test", "data")
-tree = read_tree(joinpath(data, "bsm_balanced.newick"))
-tips = read_lagrange_phylip(joinpath(data, "bsm_small.data"))
-states = StateSpace(tips.areanames; max_range_size = 3)
+tree = read_tree("((a:1,b:1):1,(c:1,d:1):1);")
+tips = TipRanges(
+    ["a", "b", "c", "d"],
+    ["A", "B", "C"],
+    ['1' '0' '0'; '0' '1' '0'; '0' '0' '1'; '1' '1' '0'],
+)
+states = StateSpace(tips.areanames; max_range_size = 2)
 
 fit = fit_model(tree, states, tips, Model(:DEC); calc_ancprobs = true)
 display(fit_summary(fit))

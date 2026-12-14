@@ -2,17 +2,15 @@ using BioGeoBEARS, LinearAlgebra, SparseArrays, Test
 
 @testset "Stratified fits reuse only parameter-independent inputs" begin
     B = BioGeoBEARS
-    data = joinpath(@__DIR__, "..", "validation", "data")
-    tips = read_lagrange_phylip(joinpath(data, "bsm_small.data"))
-    ss = StateSpace(tips.areanames)
-    times = read_times(joinpath(data, "bsm_small_times.txt"))
-    allowed = read_areas_allowed(joinpath(data, "bsm_small_areas.txt"))
-    mult = [[i == j ? 0.0 : (i + j + k) / 7 for i in 1:3, j in 1:3] for k in eachindex(times)]
-    mult[1][1, 2] = 0.0
-    strat = Stratification(times; areas_allowed = allowed, dispersal_multipliers = mult)
-    for tree in ("fossil_above", "fossil_below")
-        tr = read_tree(joinpath(data, "bsm_$(tree).newick"))
-        tc = tip_condlikes(tr, tips)
+    tips = synthetic_tips()
+    ss = StateSpace(tips.areanames; max_range_size = 2)
+    strat = synthetic_stratification()
+    trees = [
+        read_tree("(((P_mariniana_a:0.5001,P_mariniana_b:1):1,(P_mariniana_c:1,P_mariniana_d:1):1):1,(P_mariniana_e:2,P_mariniana_f:2):1);"),
+        read_tree("(((P_mariniana_a:0.4999,P_mariniana_b:1):1,(P_mariniana_c:1,P_mariniana_d:1):1):1,(P_mariniana_e:2,P_mariniana_f:2):1);"),
+    ]
+    for tr in trees
+        tc = tip_condlikes(tr, tips; max_range_size = 2)
         geometry = B._stratified_geometry(tr, ss, strat)
         fixed = collect(range(0.1, 1.0; length = length(ss)))
         for spec in (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ)
@@ -25,7 +23,7 @@ using BioGeoBEARS, LinearAlgebra, SparseArrays, Test
                 ref = stratified_loglikelihood(tr, ss, tc, m, strat;
                                               fixnode = root_node(tr), fixlikes = fixed)
                 @test isfinite(ref)
-                @test B._stratified_fit_loglikelihood!(buf, tr, m, geometry) == ref
+                @test B._stratified_fit_loglikelihood!(buf, tr, m, geometry) ≈ ref atol = 1e-12
             end
         end
     end

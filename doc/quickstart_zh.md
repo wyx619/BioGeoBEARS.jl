@@ -14,15 +14,18 @@ Pkg.add(url = "https://github.com/wyx619/BioGeoBEARS.jl")
 
 ## 第一次分析
 
-以下代码使用仓库附带的六末端数据。在仓库根目录运行，先在仓库环境中执行 `Pkg.instantiate()`，再以 `julia --project=.` 启动 Julia。
+以下代码使用内存中的小树和分布矩阵。在仓库根目录运行，先在仓库环境中执行 `Pkg.instantiate()`，再以 `julia --project=.` 启动 Julia。
 
 ~~~julia
 using BioGeoBEARS
 
-data = joinpath("test", "data")
-tree = read_tree(joinpath(data, "bsm_balanced.newick"))
-tips = read_lagrange_phylip(joinpath(data, "bsm_small.data"))
-states = StateSpace(tips.areanames; max_range_size = 3)
+tree = read_tree("((a:1,b:1):1,(c:1,d:1):1);")
+tips = TipRanges(
+    ["a", "b", "c", "d"],
+    ["A", "B", "C"],
+    ['1' '0' '0'; '0' '1' '0'; '0' '0' '1'; '1' '1' '0'],
+)
+states = StateSpace(tips.areanames; max_range_size = 2)
 
 fit = fit_model(tree, states, tips, Model(:DEC); calc_ancprobs = true)
 display(fit_summary(fit))

@@ -55,6 +55,11 @@ taphonomic controls; both are kept here for symmetry with R's input files.
 """
 read_detections(path::AbstractString; skip::Integer = 0) = _read_counts(path, skip, "detections")
 
+"""
+    read_controls(path; skip=0) -> DetectionCounts
+
+Read detection-control counts and their OTU/area names.
+"""
 read_controls(path::AbstractString; skip::Integer = 0) = _read_counts(path, skip, "controls")
 
 function _read_counts(path::AbstractString, skip::Integer, what::AbstractString)

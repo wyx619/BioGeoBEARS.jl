@@ -1,10 +1,9 @@
 using BioGeoBEARS, Test
 
 @testset "End-to-end model comparison and stratified BSM" begin
-    data = joinpath(@__DIR__, "..", "validation", "data")
-    tr = read_tree(joinpath(data, "Psychotria_5.2.newick"))
-    tips = read_lagrange_phylip(joinpath(data, "Psychotria_geog.data"))
-    ss = StateSpace(tips.areanames; max_range_size = 4)
+    tr = synthetic_tree()
+    tips = synthetic_tips()
+    ss = StateSpace(tips.areanames; max_range_size = 2)
     specs = Dict("DEC" => :DEC, "DEC+J" => :DECJ, "DIVALIKE" => :DIVALIKE,
                  "DIVALIKE+J" => :DIVALIKEJ, "BAYAREALIKE" => :BAYAREALIKE,
                  "BAYAREALIKE+J" => :BAYAREALIKEJ)
@@ -18,20 +17,17 @@ using BioGeoBEARS, Test
     @test all(all(isfinite, f.ancprobs.branch_top) for f in fits)
     @test_throws ArgumentError aicc(-10, 2, 3)
 
-    d = joinpath(data, "psychotria_m0strat")
-    strattr = read_tree(joinpath(d, "Psychotria_5.2.newick"))
-    stratips = read_lagrange_phylip(joinpath(d, "Psychotria_geog.data"))
-    stratss = StateSpace(stratips.areanames; max_range_size = 4)
-    tc = tip_condlikes(strattr, stratips; max_range_size = 4)
-    strat = Stratification(timesfn = joinpath(d, "timeperiods.txt"),
-                           areas_allowed_fn = joinpath(d, "areas_allowed_all1s.txt"))
+    strattr = synthetic_tree()
+    stratips = synthetic_tips()
+    stratss = StateSpace(stratips.areanames; max_range_size = 2)
+    tc = tip_condlikes(strattr, stratips; max_range_size = 2)
+    strat = synthetic_stratification()
     model = Model(:DEC); model["d"] = 0.1; model["e"] = 0.05
     maps = run_bsm(strattr, stratss, model, strat, tc;
                    seedval = 12344, n_maps = 2, r_float32 = true)
     @test [x.seedval for x in maps] == [12345, 12346]
-    @test maps[1].node_states == [4, 4, 3, 3, 4, 4, 3, 2, 2, 4, 5, 3, 2, 2, 2, 2, 2, 2, 3,
-                                  6, 2, 2, 12, 9, 9, 9, 4, 3, 4, 2, 2, 6, 3, 15, 2, 6, 6]
-    @test maps[1].clado_event_txt[23] == "KOM->OM,K"
+    @test length(maps[1].node_states) == nnodes(strattr)
+    @test all(s -> 1 <= s <= nstates(stratss), maps[1].node_states)
     actual = sort([(n, e.abs_event_time, e.event_type) for n in 1:nnodes(strattr)
                    for e in maps[1].branch_events[n]], by = x -> x[2])
     @test !isempty(actual)

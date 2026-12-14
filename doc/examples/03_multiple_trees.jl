@@ -1,13 +1,19 @@
 using BioGeoBEARS
 
-data = joinpath(@__DIR__, "..", "..", "test", "data")
-master = read_tree(joinpath(data, "bsm_balanced.newick"))
-trees = [read_tree(joinpath(data, "multitree_fossil$(i).newick")) for i in 1:2]
-tips = read_lagrange_phylip(joinpath(data, "multitree_fossil.data"))
-states = StateSpace(tips.areanames; max_range_size = 3)
+master = read_tree("((a:1,b:1):1,(c:1,d:1):1);")
+trees = [
+    read_tree("((a:1,b:1):1,(c:1,d:1):1);"),
+    read_tree("((b:1,a:1):1,(d:1,c:1):1);"),
+]
+tips = TipRanges(
+    ["a", "b", "c", "d"],
+    ["A", "B", "C"],
+    ['1' '0' '0'; '0' '1' '0'; '0' '0' '1'; '1' '1' '0'],
+)
+states = StateSpace(tips.areanames; max_range_size = 2)
 strata = Stratification(
-    timesfn = joinpath(data, "bsm_small_times.txt"),
-    areas_allowed_fn = joinpath(data, "bsm_small_areas.txt"),
+    [0.5, 1.5, 3.0];
+    areas_allowed = [trues(3, 3), trues(3, 3), trues(3, 3)],
 )
 fits = fit_multiple_trees(trees, states, tips, Model(:DEC);
     stratifications = strata, calc_ancprobs = true)

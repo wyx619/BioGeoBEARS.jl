@@ -216,6 +216,11 @@ end
 
 Base.haskey(m::Model, name::AbstractString) = haskey(m.index, name)
 
+"""
+    param(m, name) -> Param
+
+Return the metadata record for parameter `name`.
+"""
 param(m::Model, name::AbstractString) = m.params[m.index[name]]
 
 """
@@ -236,6 +241,11 @@ function set_param!(m::Model, name::AbstractString;
     return m
 end
 
+"""
+    is_free(m, name) -> Bool
+
+Whether parameter `name` is estimated during optimization.
+"""
 is_free(m::Model, name::AbstractString) = m.params[m.index[name]].kind == "free"
 
 """
@@ -253,8 +263,25 @@ returns them — the vector the optimiser works on.
 """
 free_values(m::Model) = [p.est for p in m.params if p.kind == "free"]
 
+"""
+    init_params(m) -> Vector{Float64}
+
+Initial values of the free parameters, in optimizer order.
+"""
 init_params(m::Model) = [p.init for p in m.params if p.kind == "free"]
+
+"""
+    lower_bounds(m) -> Vector{Float64}
+
+Lower bounds of the free parameters, in optimizer order.
+"""
 lower_bounds(m::Model) = [p.lower for p in m.params if p.kind == "free"]
+
+"""
+    upper_bounds(m) -> Vector{Float64}
+
+Upper bounds of the free parameters, in optimizer order.
+"""
 upper_bounds(m::Model) = [p.upper for p in m.params if p.kind == "free"]
 
 """

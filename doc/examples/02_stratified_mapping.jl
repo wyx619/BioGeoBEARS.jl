@@ -1,16 +1,17 @@
 using BioGeoBEARS
 
-data = joinpath(@__DIR__, "..", "..", "test", "data")
-tree = read_tree(joinpath(data, "bsm_balanced.newick"))
-tips = read_lagrange_phylip(joinpath(data, "bsm_small.data"))
-states = StateSpace(tips.areanames; max_range_size = 3)
-tiplikes = tip_condlikes(tree, tips;
-    max_range_size = states.max_range_size,
-    include_null_range = states.include_null_range)
+tree = read_tree("((a:1,b:1):1,(c:1,d:1):1);")
+tips = TipRanges(
+    ["a", "b", "c", "d"],
+    ["A", "B", "C"],
+    ['1' '0' '0'; '0' '1' '0'; '0' '0' '1'; '1' '1' '0'],
+)
+states = StateSpace(tips.areanames; max_range_size = 2)
+tiplikes = tip_condlikes(tree, tips; max_range_size = 2)
 
 strata = Stratification(
-    timesfn = joinpath(data, "bsm_small_times.txt"),
-    areas_allowed_fn = joinpath(data, "bsm_small_areas.txt"),
+    [0.5, 1.5, 3.0];
+    areas_allowed = [trues(3, 3), trues(3, 3), trues(3, 3)],
 )
 fit = fit_model(tree, states, tiplikes, Model(:DEC), strata)
 maps, rng = run_bsm(tree, states, fit.model, strata, tiplikes;
