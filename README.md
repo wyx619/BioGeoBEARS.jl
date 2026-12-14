@@ -37,6 +37,7 @@ The following example uses a small in-memory tree and geographic ranges:
 
 ```julia
 using BioGeoBEARS
+using Random
 
 tree = read_tree("((a:1,b:1):1,(c:1,d:1):1);")
 tips = TipRanges(
@@ -81,7 +82,7 @@ summarizes branch-top and branch-bottom probabilities by descendant clade. Use
 `matching = :r` to apply the R implementation's clade-matching rule. All fits
 must use the same ordered state space.
 
-`simulate_biogeog_history(tree, states, model, root_state; rng = RRng(1))`
+`simulate_biogeog_history(tree, states, model, root_state; rng = Random.Xoshiro(1))`
 simulates node and daughter states on a fixed tree. State indices are 1-based;
 the result does not contain individual events along branches.
 

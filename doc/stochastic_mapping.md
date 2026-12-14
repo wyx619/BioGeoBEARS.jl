@@ -18,6 +18,4 @@ display(counts.summary_counts_BSMs)
 
 The two maps use seeds 41 and 42. Keep the returned random stream when sampling source areas. If source-area weights vary by age, pass the matrices and their time boundaries explicitly to `simulate_source_areas!` with `dmat` and `times`. An event on a boundary uses the older matrix.
 
-Stratified mapping uses Float64 by default. For fixed-seed comparisons with R or maps generated with the former default, pass `r_float32 = true` to `run_bsm` or `stochastic_map_stratified`.
-
 The counting interval includes its younger boundary and excludes its older boundary. Omit `timeperiod` to count across the tree. For non-stratified fits, use `ap = ancprobs(fit)` and call `run_bsm(tree, states, fit.model, ap.downpass, ap; seedval = 40, n_maps = 2)`, which returns the maps and random stream together.

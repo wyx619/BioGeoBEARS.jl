@@ -91,7 +91,7 @@ For time-varying dispersal, pass a vector of matrices and matching strictly
 increasing upper boundaries as `times`. A boundary belongs to the older bin.
 """
 function simulate_source_areas!(tables::AbstractVector{BSMTables},
-                                ss::StateSpace, rng::RRng; dmat = nothing, times = nothing)
+                                ss::StateSpace, rng::AbstractRNG; dmat = nothing, times = nothing)
     n = nareas(ss)
     varying = dmat isa AbstractVector
     varying && times === nothing && throw(ArgumentError("times are required for time-varying dmat"))
@@ -116,7 +116,7 @@ function simulate_source_areas!(tables::AbstractVector{BSMTables},
     return tables
 end
 
-function _source_areas!(rows, ss::StateSpace, rng::RRng, matrices, bounds,
+function _source_areas!(rows, ss::StateSpace, rng::AbstractRNG, matrices, bounds,
                         kind::Symbol)
     areas = ss.areanames
     for (i, dest) in enumerate(areas)
@@ -139,7 +139,7 @@ function _source_areas!(rows, ss::StateSpace, rng::RRng, matrices, bounds,
                 s = Float64(length(probs))
             end
             probs ./= s
-            k = r_sample_prob(rng, probs, 1; replace = false)[1]
+            k = _sample_prob(rng, probs, 1; replace = false)[1]
             row.dispersal_from = string(src_areas[k])
         end
     end

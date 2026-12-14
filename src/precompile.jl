@@ -12,12 +12,9 @@
         fit_model(tr, ss, tc, model; algorithms = (:LN_BOBYQA,), maxeval = 5,
                   ftol_rel = 1e-8, xtol_rel = 1e-5)
         n == 2 || continue
-        for compatible in (false, true)
-            q = qmatrix(ss, model; r_float32 = compatible)
-            w = cladogenesis_weights(ss, model; r_float32 = compatible)
-            ap = ancestral_probs(tr, ss, tc, q, w; r_float32 = compatible)
-            run_bsm(tr, ss, q, w, ap.downpass, ap; seedval = 0, n_maps = 2,
-                    r_float32 = compatible)
-        end
+        q = qmatrix(ss, model)
+        w = cladogenesis_weights(ss, model)
+        ap = ancestral_probs(tr, ss, tc, q, w)
+        run_bsm(tr, ss, q, w, ap.downpass, ap; seedval = 0, n_maps = 2)
     end
 end

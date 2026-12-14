@@ -159,27 +159,11 @@ function Base.show(io::IO, w::CladogenesisWeights)
 end
 
 """
-    row_sums(w::CladogenesisWeights, nstates; r_float32=false) -> Vector{Float64}
+    row_sums(w::CladogenesisWeights, nstates) -> Vector{Float64}
 
-Sum of the weights of every event whose ancestor is each state — the
-`Rsp_rowsums` that `calc_loglike_sp` normalises by.
-
-With `r_float32` each weight is rounded to single precision before the sum,
-reproducing R's `rcpp_calc_rowsums_for_COOweights_columnar()`, whose weights
-are C `float`s accumulated into a `Rcpp::NumericVector` (double).  This only
-matters for fixed-seed simulation that must match R bit for bit.
+Sum the weights of events descending from each state.
 """
-function row_sums(w::CladogenesisWeights, nstates::Integer; r_float32::Bool = false)
-    if r_float32
-        # R's `cpp_calc_rowsums_for_COOweights_columnar()` accumulates into a
-        # `Rcpp::NumericVector` (double) even though each weight is a C `float`.
-        # So round the weights, then sum in double precision.
-        out = zeros(Float64, nstates)
-        for (k, a) in enumerate(w.ancestor)
-            out[a] += Float64(Float32(w.weight[k]))
-        end
-        return out
-    end
+function row_sums(w::CladogenesisWeights, nstates::Integer)
     out = zeros(Float64, nstates)
     for (k, a) in enumerate(w.ancestor)
         out[a] += w.weight[k]
@@ -211,7 +195,6 @@ cladogenesis_weights(ss::StateSpace, model::Model; kwargs...) =
 function _cladogenesis_blocks(ss::StateSpace, model::Model;
                               dispersal_multipliers = nothing,
                               distances = nothing,
-                              r_float32::Bool = false,
                               founder_multiplier::Real = 1)
     n = nareas(ss)
     mult = dispersal_multipliers === nothing ? ones(n, n) :
@@ -261,7 +244,7 @@ function _cladogenesis_blocks(ss::StateSpace, model::Model;
         push!(anc, full_index(a))
         push!(left, full_index(l))
         push!(right, full_index(r))
-        push!(weight, r_float32 ? Float64(Float32(w)) : w)
+        push!(weight, w)
     end
 
     for (k, ancestor) in enumerate(states)
@@ -274,11 +257,8 @@ function _cladogenesis_blocks(ss::StateSpace, model::Model;
         end
     end
 
-    # R emits one block per event type, each covering every ancestor in state
-    # order, and inside the block a "primary" orientation followed by the
-    # mirror image.  The exact order matters: `r_sample_prob` indexes into the
-    # probability vector built from this table, so a different order would
-    # consume the RNG stream differently.
+    # Emit one block per event type, each covering every ancestor in state
+    # order, with a primary orientation followed by its mirror image.
 
     last_y = length(weight)
     # subset: one daughter keeps the whole range, the other gets a proper subset

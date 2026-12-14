@@ -449,7 +449,7 @@ maxabs(a, b) = maximum(abs.(a .- b))
             end
         end
         q = Matrix(qmatrix(ss, model))
-        cache = BioGeoBEARS._TransitionCache(q, false)
+        cache = BioGeoBEARS._TransitionCache(q)
         first_matrix = cache(0.3)
         cache(100.0)
         @test first_matrix ≈ exp(0.3q) rtol = 1e-13

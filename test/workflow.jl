@@ -1,4 +1,4 @@
-using BioGeoBEARS, Test
+using BioGeoBEARS, Test, Random
 
 @testset "End-to-end model comparison and stratified BSM" begin
     tr = synthetic_tree()
@@ -24,7 +24,7 @@ using BioGeoBEARS, Test
     strat = synthetic_stratification()
     model = Model(:DEC); model["d"] = 0.1; model["e"] = 0.05
     maps = run_bsm(strattr, stratss, model, strat, tc;
-                   seedval = 12344, n_maps = 2, r_float32 = true)
+                   seedval = 12344, n_maps = 2)
     @test [x.seedval for x in maps] == [12345, 12346]
     @test length(maps[1].node_states) == nnodes(strattr)
     @test all(s -> 1 <= s <= nstates(stratss), maps[1].node_states)
@@ -34,10 +34,10 @@ using BioGeoBEARS, Test
     @test all(x -> x[1] in 1:nnodes(strattr) && isfinite(x[2]), actual)
     @test all(x -> x[3] in ("d", "e", "s", "v", "y"), actual)
     @test maps[2].node_states == stochastic_map_stratified(strattr, stratss, model, strat, tc;
-        seedval = 12346, r_float32 = true).node_states
+        seedval = 12346).node_states
     @test_throws ArgumentError run_bsm(strattr, stratss, model, strat, tc; seedval = 1, n_maps = 0)
     tables = [bsm_tables(map, strattr) for map in maps]
-    simulate_source_areas!(tables, stratss, RRng(2026))
+    simulate_source_areas!(tables, stratss, Xoshiro(2026))
     counts = count_ana_clado_events(tables, stratss)
     @test size(counts.summary_counts_BSMs) == (3, 12)
     @test counts.summary_counts_BSMs[3, 12] == sum(length(t.clado) + length(t.ana) for t in tables)
@@ -52,16 +52,14 @@ using BioGeoBEARS, Test
 
     # Prepared inputs must leave later maps and their RNG independent of earlier draws.
     event_fields(event) = ntuple(i -> getfield(event, i), fieldcount(AnaEvent))
-    for exact in (false, true)
-        batch, batch_rng = run_bsm(strattr, stratss, fitted.model, strat, tc;
-            seedval = 20, n_maps = 2, r_float32 = exact, return_rng = true)
-        single, single_rng = stochastic_map_stratified(strattr, stratss, fitted.model, strat, tc;
-            seedval = 22, r_float32 = exact, return_rng = true)
-        @test batch[2].node_states == single.node_states
-        @test batch[2].branch_bottom_states == single.branch_bottom_states
-        @test batch[2].clado_event_txt == single.clado_event_txt
-        @test [event_fields.(branch) for branch in batch[2].branch_events] ==
-              [event_fields.(branch) for branch in single.branch_events]
-        @test r_runif(batch_rng, 16) == r_runif(single_rng, 16)
-    end
+    batch, batch_rng = run_bsm(strattr, stratss, fitted.model, strat, tc;
+        seedval = 20, n_maps = 2, return_rng = true)
+    single, single_rng = stochastic_map_stratified(strattr, stratss, fitted.model, strat, tc;
+        seedval = 22, return_rng = true)
+    @test batch[2].node_states == single.node_states
+    @test batch[2].branch_bottom_states == single.branch_bottom_states
+    @test batch[2].clado_event_txt == single.clado_event_txt
+    @test [event_fields.(branch) for branch in batch[2].branch_events] ==
+          [event_fields.(branch) for branch in single.branch_events]
+    @test rand(batch_rng, 16) == rand(single_rng, 16)
 end

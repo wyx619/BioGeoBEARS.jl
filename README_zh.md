@@ -31,6 +31,7 @@ Pkg.add(url = "https://github.com/wyx619/BioGeoBEARS.jl")
 
 ```julia
 using BioGeoBEARS
+using Random
 
 tree = read_tree("((a:1,b:1):1,(c:1,d:1):1);")
 tips = TipRanges(
@@ -70,7 +71,7 @@ counts = count_ana_clado_events(tables, states)
 
 用 `fit_multiple_trees(trees, states, tips, model; calc_ancprobs = true)` 在多棵树上拟合同一模型，再用 `summarize_tree_ancestry(master, trees, fits)` 按后代类群汇总枝顶和枝底的祖先状态概率。设置 `matching = :r` 可使用 R 版的类群匹配规则。所有拟合须使用相同的状态空间顺序。
 
-用 `simulate_biogeog_history(tree, states, model, root_state; rng = RRng(1))` 可从指定根状态出发，在给定树上模拟节点状态和分化后的子代状态。状态编号从 1 开始。需要抽样沿枝事件时，参见[生物地理随机映射](doc/stochastic_mapping_zh.md)。
+用 `simulate_biogeog_history(tree, states, model, root_state; rng = Random.Xoshiro(1))` 可从指定根状态出发，在给定树上模拟节点状态和分化后的子代状态。状态编号从 1 开始。需要抽样沿枝事件时，参见[生物地理随机映射](doc/stochastic_mapping_zh.md)。
 
 ## 许可证
 

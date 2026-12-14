@@ -43,15 +43,14 @@ function ancestral_probs(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                          q::AbstractMatrix, w::CladogenesisWeights;
                          min_branchlength::Real = 1e-6,
                          rootedge::Bool = false,
-                         fixnode = nothing, fixlikes = nothing,
-                         r_float32::Bool = false)
+                         fixnode = nothing, fixlikes = nothing)
     lengths = (branch_length(tr, n) for n in pruning_order(tr))
-    transitions = _TransitionCache(q, r_float32; batch_lengths = lengths)
+    transitions = _TransitionCache(q; batch_lengths = lengths)
     dp = _downpass(tr, ss, tipcl, w, transitions; min_branchlength = min_branchlength,
                    rootedge = rootedge, fixnode = fixnode, fixlikes = fixlikes)
     nn = nnodes(tr)
     ns = nstates(ss)
-    splits = _uppass_workspace(w, ns, r_float32)
+    splits = _uppass_workspace(w, ns)
     fixes = _normalise_fixes(nn, ns, fixnode, fixlikes)
 
     uppass_top = zeros(Float64, nn, ns)
@@ -68,7 +67,7 @@ function ancestral_probs(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
         r = right_child(tr, anc)
         hook = branch_length(tr, l) < min_branchlength ||
                branch_length(tr, r) < min_branchlength
-        split = hook ? _uppass_workspace(_identity_weights(ss), ns, r_float32) : splits
+        split = hook ? _uppass_workspace(_identity_weights(ss), ns) : splits
 
         if anc != root
             mother = parent_node(tr, anc)
@@ -111,57 +110,39 @@ function ancestral_probs(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
     # 5. combine
     top = dp.node_relprobs .* uppass_top
     top[root, :] .= dp.node_relprobs[root, :]
-    _normalise_rows!(top, r_float32)
+    _normalise_rows!(top)
 
     bottom = dp.branch_bottom .* uppass_bottom
-    _normalise_rows!(bottom, r_float32)
+    _normalise_rows!(bottom)
 
     return AncestralProbs(top, bottom, uppass_top, uppass_bottom, dp)
 end
 
-function _normalise_rows!(M::Matrix{Float64}, exact::Bool = false)
+function _normalise_rows!(M::Matrix{Float64})
     for i in 1:size(M, 1)
-        s = r_sum(view(M, i, :), exact)
+        s = sum(view(M, i, :))
         s > 0 && (M[i, :] ./= s)
     end
     return M
 end
 
-function _uppass_workspace(w, ns, exact = false)
-    rs = row_sums(w, ns; r_float32 = exact)
+function _uppass_workspace(w, ns)
+    rs = row_sums(w, ns)
     share = [rs[a] <= 0 ? 0.0 : w.weight[k] / rs[a] for (k, a) in enumerate(w.ancestor)]
-    groups = if exact
-        indices = ([Int[] for _ in 1:ns], [Int[] for _ in 1:ns])
-        for k in eachindex(w.weight)
-            push!(indices[1][w.left[k]], k)
-            push!(indices[2][w.right[k]], k)
-        end
-        indices
-    end
-    return (; w, share, p = similar(share), groups)
+    return (; w, share, p = similar(share))
 end
 
-# Only the focal daughter is needed. Keep the original event order when
-# marginalizing the scenario probabilities, including R's grouped sums.
 function _uppass_child!(out, split, ancestor, sister, is_left)
-    (; w, share, p, groups) = split
+    (; w, share, p) = split
     focal, other = is_left ? (w.left, w.right) : (w.right, w.left)
     fill!(out, 0.0)
     for k in eachindex(w.weight)
         p[k] = ancestor[w.ancestor[k]] * sister[other[k]] * share[k]
     end
-    total = r_sum(p, groups !== nothing)
+    total = sum(p)
     total > 0 || return out
-    if groups === nothing
-        for k in eachindex(p)
-            out[focal[k]] += p[k] / total
-        end
-    else
-        p ./= total
-        indices = is_left ? groups[1] : groups[2]
-        for n in eachindex(out)
-            isempty(indices[n]) || (out[n] = r_sum(view(p, indices[n])))
-        end
+    for k in eachindex(p)
+        out[focal[k]] += p[k] / total
     end
     return out
 end

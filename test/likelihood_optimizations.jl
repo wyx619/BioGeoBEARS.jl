@@ -93,10 +93,10 @@ end
 
 @testset "Transition cache sizing" begin
     q = spzeros(128, 128)
-    cache = BioGeoBEARS._TransitionCache(q, false; batch_lengths = repeat(1:78, 2))
+    cache = BioGeoBEARS._TransitionCache(q; batch_lengths = repeat(1:78, 2))
     @test cache.capacity == 78
     @test cache(0.0) === cache(0.0)
-    capped = BioGeoBEARS._TransitionCache(q, true; batch_lengths = 1:1000)
+    capped = BioGeoBEARS._TransitionCache(q; batch_lengths = 1:1000)
     @test capped.capacity * length(q) * sizeof(Float64) <= 16 << 20
 end
 

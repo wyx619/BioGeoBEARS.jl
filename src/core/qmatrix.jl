@@ -2,8 +2,7 @@
 
 """
     qmatrix(ss::StateSpace, model::Model;
-            dispersal_multipliers=nothing, extinction_modifiers=nothing,
-            r_float32=false) -> SparseMatrixCSC
+            dispersal_multipliers=nothing, extinction_modifiers=nothing) -> SparseMatrixCSC
 
 The instantaneous anagenesis rate matrix for `ss`, built from the model's `d`,
 `e` and `a`.
@@ -15,18 +14,11 @@ all ones, which is what a non-stratified analysis without distance matrices
 uses.
 
 The diagonal is minus the sum of off-diagonal entries, so each row sums to zero.
-
-`r_float32` reproduces a quirk of R's `cladoRcpp::rcpp_states_list_to_DEmat()`:
-it accumulates both dispersal entries and row sums in C `float`, visiting
-destinations in state order. This matters when the result feeds a fixed-seed
-simulation that must match R bit for bit (see [`stochastic_map`](@ref)); for
-likelihood work the double version is the accurate one.
 """
 function qmatrix(ss::StateSpace, model::Model;
                  dispersal_multipliers = nothing,
                  distances = nothing,
-                 extinction_modifiers = nothing,
-                 r_float32::Bool = false)
+                 extinction_modifiers = nothing)
     n = nareas(ss)
     d = model["d"]
     e = model["e"]
@@ -62,15 +54,7 @@ function qmatrix(ss::StateSpace, model::Model;
             target = sort!(vcat(state, x))
             j = get(lookup, target, 0)
             j == 0 && continue
-            w = if r_float32
-                total = 0.0f0
-                for from in state
-                    total += Float32(dmat[from, x])
-                end
-                Float64(total)
-            else
-                sum((dmat[from, x] for from in state); init = 0.0)
-            end
+            w = sum((dmat[from, x] for from in state); init = 0.0)
             w == 0 && continue
             push!(rows, i); push!(cols, j); push!(vals, w)
         end
@@ -100,17 +84,8 @@ function qmatrix(ss::StateSpace, model::Model;
     end
 
     totals = zeros(Float64, ns)
-    if r_float32
-        # cladoRcpp scans columns in order and rounds after every addition.
-        vals .= Float32.(vals)
-        for k in sortperm(cols)
-            i = rows[k]
-            totals[i] = Float32(totals[i] + vals[k])
-        end
-    else
-        for k in eachindex(vals)
-            totals[rows[k]] += vals[k]
-        end
+    for k in eachindex(vals)
+        totals[rows[k]] += vals[k]
     end
     for (i, s) in enumerate(totals)
         if s >= 1e-15

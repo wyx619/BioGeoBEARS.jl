@@ -1,8 +1,8 @@
-function _forward_draw(rng::RRng, weights::AbstractVector{<:Real})
+function _forward_draw(rng::AbstractRNG, weights::AbstractVector{<:Real})
     all(x -> isfinite(x) && x >= 0, weights) || throw(ArgumentError("invalid transition weights"))
     total = sum(weights)
     total > 0 || throw(ArgumentError("no possible transition"))
-    u = only(r_runif(rng, 1))
+    u = only(_runif(rng, 1))
     cumulative = 0.0
     for i in eachindex(weights)
         cumulative += weights[i] / total
@@ -12,8 +12,8 @@ function _forward_draw(rng::RRng, weights::AbstractVector{<:Real})
 end
 
 """
-    simulate_biogeog_history(tr, ss, q, weights, root_state; rng=RRng(1))
-    simulate_biogeog_history(tr, ss, model, root_state; rng=RRng(1))
+    simulate_biogeog_history(tr, ss, q, weights, root_state; rng=Random.Xoshiro(1))
+    simulate_biogeog_history(tr, ss, model, root_state; rng=Random.Xoshiro(1))
 
 Simulate node states on a fixed tree from a known root state, without
 conditioning on observed tip ranges. State indices are Julia's 1-based indices.
@@ -23,7 +23,7 @@ The RNG is advanced in place. This simulates endpoints, not along-branch events.
 """
 function simulate_biogeog_history(tr::BGTree, ss::StateSpace, q::AbstractMatrix,
                                   w::CladogenesisWeights, root_state::Integer;
-                                  rng::RRng = RRng(1))
+                                  rng::AbstractRNG = Random.Xoshiro(1))
     ns = nstates(ss)
     size(q) == (ns, ns) || throw(DimensionMismatch("Q and state space must match"))
     1 <= root_state <= ns || throw(ArgumentError("root state is out of bounds"))
@@ -47,9 +47,9 @@ function simulate_biogeog_history(tr::BGTree, ss::StateSpace, q::AbstractMatrix,
 end
 
 function simulate_biogeog_history(tr::BGTree, ss::StateSpace, model::Model,
-                                  root_state::Integer; rng::RRng = RRng(1))
+                                  root_state::Integer; rng::AbstractRNG = Random.Xoshiro(1))
     linked_model = update_linked!(deepcopy(model))
-    return simulate_biogeog_history(tr, ss, qmatrix(ss, linked_model; r_float32 = true),
-                                    cladogenesis_weights(ss, linked_model; r_float32 = true),
+    return simulate_biogeog_history(tr, ss, qmatrix(ss, linked_model),
+                                    cladogenesis_weights(ss, linked_model),
                                     root_state; rng = rng)
 end

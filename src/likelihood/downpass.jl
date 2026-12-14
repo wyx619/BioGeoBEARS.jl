@@ -54,7 +54,7 @@ function _downpass_transitions(q, buffers)
     for (t, P) in buffers.repeated
         copyto!(P, _pade_transition!(buffers.pade, q, t))
     end
-    return _TransitionCache(q, false, buffers.repeated, 0, buffers.pade)
+    return _TransitionCache(q, buffers.repeated, 0, buffers.pade)
 end
 
 const _SPARSE_LIKELIHOOD_MIN_STATES = 16
@@ -140,9 +140,8 @@ Keyword arguments:
   states are pinned down.
 """
 function downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
-                  q::AbstractMatrix, w::CladogenesisWeights; r_float32::Bool = false, kwargs...)
-    transitions = r_float32 ? _TransitionCache(q, true) :
-        _downpass_transitions(q, _downpass_workspace(tr, LinearAlgebra.checksquare(q)))
+                  q::AbstractMatrix, w::CladogenesisWeights; kwargs...)
+    transitions = _downpass_transitions(q, _downpass_workspace(tr, LinearAlgebra.checksquare(q)))
     return _downpass(tr, ss, tipcl, w, transitions; kwargs...)
 end
 
@@ -154,7 +153,6 @@ function _downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                    fixnode = nothing, fixlikes = nothing)
     nn = nnodes(tr)
     ns = nstates(ss)
-    r_float32 = transitions isa _TransitionCache && transitions.exact
     size(tipcl) == (ntips(tr), ns) ||
         throw(ArgumentError("tip_condlikes is $(size(tipcl)), expected ($(ntips(tr)), $ns)"))
 
@@ -179,7 +177,7 @@ function _downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
         totals[t] = 1.0
     end
 
-    rs = row_sums(w, ns; r_float32 = r_float32)
+    rs = row_sums(w, ns)
 
     # `pruning_order` excludes the root (it has no parent), so it is appended:
     # the root is where the last cladogenesis event happens and where the
@@ -190,15 +188,14 @@ function _downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
         r = right_child(tr, anc)
         Ll = _apply_transition(transitions, branch_length(tr, l), view(relprobs, l, :))
         Lr = _apply_transition(transitions, branch_length(tr, r), view(relprobs, r, :))
-        branch_bottom[l, :] .= Ll ./ r_sum(Ll, r_float32)
-        branch_bottom[r, :] .= Lr ./ r_sum(Lr, r_float32)
+        branch_bottom[l, :] .= Ll ./ sum(Ll)
+        branch_bottom[r, :] .= Lr ./ sum(Lr)
 
         node = if branch_length(tr, l) < min_branchlength ||
                   branch_length(tr, r) < min_branchlength
             Ll .* Lr                      # hook branch: no cladogenesis event
         else
-            _combine_split(Ll, Lr, w, rs, ss.include_null_range;
-                           r_float32 = r_float32)
+            _combine_split(Ll, Lr, w, rs, ss.include_null_range)
         end
 
         if fixes !== nothing
@@ -210,7 +207,7 @@ function _downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
             node = node .* probs_of_states_at_root
         end
 
-        tot = r_sum(node, r_float32)
+        tot = sum(node)
         totals[anc] = tot
         condlikes[anc, :] .= node
         relprobs[anc, :] .= node ./ tot
@@ -229,7 +226,7 @@ function _downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
     if rootedge && root_edge(tr) > 0
         top = view(relprobs, root_node(tr), :)
         rootedge_bottom = vec(_apply_transition(transitions, root_edge(tr), top))
-        tot = r_sum(rootedge_bottom, r_float32)
+        tot = sum(rootedge_bottom)
         loglik += log(tot)
         rootedge_bottom ./= tot
     end
@@ -270,28 +267,8 @@ end
 # produce each ancestral range, then normalise by that ancestor's total weight.
 # R's `rcpp_calc_splitlikes_using_COOweights_columnar` does exactly this, in the
 # null-range-free index space.
-function _combine_split(Ll, Lr, w::CladogenesisWeights, rs, include_null::Bool;
-                        r_float32::Bool = false)
-    node = Vector{Float64}(undef, length(Ll))
-    if r_float32
-        fill!(node, 0.0)
-        # R's `cpp_calc_splitlikes_using_COOweights_columnar()` rounds each
-        # `left * right * weight` term to a C `float` before accumulating in a
-        # double, then rounds the `sum / rowsum` ratio to `float` as well.
-        for k in eachindex(w.weight)
-            t = Float64(Float32(Ll[w.left[k]] * Lr[w.right[k]] * w.weight[k]))
-            node[w.ancestor[k]] += t
-        end
-        for a in eachindex(node)
-            if include_null && a == 1
-                node[1] = 0.0             # the null range never speciates
-                continue
-            end
-            rs[a] > 0 && (node[a] = Float64(Float32(node[a] / rs[a])))
-        end
-        return node
-    end
-    return _combine_split!(node, Ll, Lr, w, rs, include_null)
+function _combine_split(Ll, Lr, w::CladogenesisWeights, rs, include_null::Bool)
+    return _combine_split!(Vector{Float64}(undef, length(Ll)), Ll, Lr, w, rs, include_null)
 end
 
 function _combine_split!(node, Ll, Lr, w, rs, include_null)
@@ -320,12 +297,11 @@ the free ones first, as R's `calc_loglike_for_optim()` does — see
 [`update_linked!`](@ref).  A copy is used, so `model` is not modified.
 """
 function loglikelihood(tr::BGTree, ss::StateSpace, model::Model,
-                       tipcl::AbstractMatrix; r_float32::Bool = false, kwargs...)
+                       tipcl::AbstractMatrix; kwargs...)
     m = linked(model)
     q = qmatrix(ss, m)
     w = cladogenesis_weights(ss, m)
-    transitions = r_float32 ? _TransitionCache(q, true) :
-        _downpass_transitions(q, _likelihood_workspace(tr, nstates(ss)))
+    transitions = _downpass_transitions(q, _likelihood_workspace(tr, nstates(ss)))
     return _downpass(tr, ss, tipcl, w, transitions; kwargs...).loglik
 end
 

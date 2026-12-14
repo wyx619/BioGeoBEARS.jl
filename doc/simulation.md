@@ -5,8 +5,10 @@
 Forward simulation starts from a chosen nonempty root range and generates states along a fixed tree. Use it to explore model predictions or produce simulated observations. It returns node states and the two daughter states at each split. For individual events along branches conditioned on observed tips, see [stochastic mapping](stochastic_mapping.md).
 
 ~~~julia
+using Random
+
 root_state = state_index(states, [1])
-history = simulate_biogeog_history(tree, states, Model(:DEC), root_state; rng = RRng(42))
+history = simulate_biogeog_history(tree, states, Model(:DEC), root_state; rng = Random.Xoshiro(42))
 tip_states = history.node_states[1:ntips(tree)]
 display(collect(zip(tree.tip_labels, [state_text(states, i) for i in tip_states])))
 ~~~

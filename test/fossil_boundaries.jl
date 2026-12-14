@@ -1,4 +1,4 @@
-using BioGeoBEARS, Test
+using BioGeoBEARS, Test, Random
 
 @testset "Stratified fossil boundaries and histories" begin
     tips = synthetic_tips()
@@ -12,8 +12,8 @@ using BioGeoBEARS, Test
             tc = tip_condlikes(tr, tips; max_range_size = 2)
             @test node_times_bp(tr)[1] ≈ fossil_age atol = 1e-12
             map, rng = stochastic_map_stratified(tr, ss, m, strat, tc;
-                seedval = 20, return_rng = true, r_float32 = true)
-            @test rng isa BioGeoBEARS.RRng
+                seedval = 20, return_rng = true)
+            @test rng isa Xoshiro
             events = sort(map.branch_events[1]; by = e -> e.abs_event_time, rev = true)
             @test all(e -> fossil_age <= e.abs_event_time <= node_times_bp(tr)[parent_node(tr, 1)], events)
             @test all(events[i].to_state == events[i + 1].from_state for i in 1:length(events)-1)

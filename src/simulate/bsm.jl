@@ -98,40 +98,34 @@ reached by forward simulation (e.g. highly constrained state spaces): the set
 of area gains/losses is shuffled and given uniformly spaced times.  R prints a
 long note when this triggers; here it is silent.
 """
-function stochastic_map_branch(rng::RRng, brlen::Real, st_bottom::Integer,
+function stochastic_map_branch(rng::AbstractRNG, brlen::Real, st_bottom::Integer,
                                st_top::Integer, q::AbstractMatrix, ss::StateSpace; kwargs...)
     ranges = [state_text(ss, i; split = false) for i in 1:size(q, 1)]
     return _stochastic_map_branch(rng, brlen, st_bottom, st_top, q, ss, ranges; kwargs...)
 end
 
-# One draw without replacement consumes one uniform. Preserve R's full
-# probability vector through the sort, including zeros and tied entries.
 struct _JumpRow
     cumulative::Vector{Float64}
-    order::Vector{Int}
 end
 
-function _jump_row(q, state, exact, indices, full_size)
+function _jump_row(q, state, indices, full_size)
     probs = [max(0.0, Float64(q[state, k])) for k in axes(q, 2)]
-    probs ./= r_sum(probs, exact)
+    probs ./= sum(probs)
     if indices !== nothing
         full = zeros(full_size)
         full[indices] .= probs
         probs = full
     end
     _normalise_sample_probs!(probs, 1, false)
-    order = collect(eachindex(probs))
-    _revsort!(probs, order)
     for k in 2:length(probs)
         probs[k] += probs[k - 1]
     end
-    return _JumpRow(probs, order)
+    return _JumpRow(probs)
 end
 
 function _draw_jump(rng, row::_JumpRow, indices)
-    u = r_unif_rand(rng)
-    k = min(searchsortedfirst(row.cumulative, u), length(row.order))
-    state = row.order[k]
+    u = _runif(rng)
+    state = min(searchsortedfirst(row.cumulative, u), length(row.cumulative))
     return indices === nothing ? state : findfirst(==(state), indices)::Int
 end
 
@@ -142,8 +136,7 @@ function _stochastic_map_branch(rng, brlen, st_bottom, st_top, q, ss, ranges;
                                manual_history::Bool = true,
                                sampling_indices::Union{Nothing,Vector{Int}} = nothing,
                                sampling_size::Int = 0,
-                               maxrepeats::Integer = 10000,
-                               r_float32::Bool = false)
+                               maxrepeats::Integer = 10000)
     brlen > 0 || throw(ArgumentError("brlen must be positive, got $brlen"))
     states = ss.states
     areas = ss.areanames
@@ -160,7 +153,7 @@ function _stochastic_map_branch(rng, brlen, st_bottom, st_top, q, ss, ranges;
         while true
             rate = -q[current, current]
             rate == 0 && break                    # null range: nothing happens
-            waiting_time = r_rexp(rng, rate)
+            waiting_time = _rexp(rng, rate)
             curr_time += waiting_time
             if curr_time > brlen
                 curr_time = brlen
@@ -174,7 +167,7 @@ function _stochastic_map_branch(rng, brlen, st_bottom, st_top, q, ss, ranges;
 
             row = get(jumps, current, nothing)
             if row === nothing
-                row = _jump_row(q, current, r_float32, sampling_indices, sampling_size)
+                row = _jump_row(q, current, sampling_indices, sampling_size)
                 jumps[current] = row
             end
             new = _draw_jump(rng, row, sampling_indices)
@@ -246,7 +239,7 @@ function _make_event(cur::Int, new::Int, brlen, curr_time, trynum, abs_time_bott
 end
 
 # R's "manual history for difficult branches" fallback (lines 930-1230).
-function _manual_history(rng::RRng, brlen, st_bottom, st_top, states, ranges, areas,
+function _manual_history(rng::AbstractRNG, brlen, st_bottom, st_top, states, ranges, areas,
                          abs_time_bottom; max_tries::Integer = 10000,
                          trynum::Integer = 1)
     start_areas = states[st_bottom]
@@ -264,7 +257,7 @@ function _manual_history(rng::RRng, brlen, st_bottom, st_top, states, ranges, ar
     tries = 0
     while !ok
         tries += 1
-        order = r_sample_int(rng, length(ops), length(ops); replace = false)
+        order = _sample_int(rng, length(ops), length(ops); replace = false)
         tmp = copy(start_areas)
         ok = true
         for (mm, oi) in enumerate(order)
@@ -292,7 +285,7 @@ function _manual_history(rng::RRng, brlen, st_bottom, st_top, states, ranges, ar
         tries >= max_tries && break
     end
 
-    times = sort([r_unif_rand(rng) * brlen for _ in 1:length(ops)])
+    times = sort([_runif(rng) * brlen for _ in 1:length(ops)])
 
     events = AnaEvent[]
     cur = st_bottom
@@ -324,8 +317,8 @@ Draw one biogeographic stochastic map under the model that produced `q` (the
 rate matrix), `w` (cladogenesis weights), `dp` (a [`DownpassResult`](@ref)) and
 `ap` (an [`AncestralProbs`](@ref)).
 
-`seedval` seeds an [`RRng`](@ref), so a given seed reproduces R's
-`stochastic_map_given_inputs(seedval=seedval)` exactly.
+`seedval` seeds a Julia `Xoshiro` generator, so a given seed is reproducible
+within this package.
 
 Keyword arguments:
 
@@ -334,25 +327,20 @@ Keyword arguments:
 * `include_null_range` — whether state 1 is the null range
 * `allow_null_tips` — R's escape hatch for null-range tips; when `false` the
   null range is zeroed out at branch tops
-* `manual_history` — enable R's fallback for difficult branches
-* `r_float32` — round each cladogenesis weight to single precision before
-  summing, as R's `rcpp_calc_rowsums_for_COOweights_columnar()` does (it sums
-  C `float`s into a double).  Pass `true` together with
-  `qmatrix(...; r_float32=true)` and `cladogenesis_weights(...;
-  r_float32=true)` to reproduce R's stream exactly.
+* `manual_history` — enable the fallback for difficult branches
 """
 function stochastic_map(tr::BGTree, ss::StateSpace, q::AbstractMatrix,
                         w::CladogenesisWeights, dp::DownpassResult,
-                        ap::AncestralProbs; r_float32::Bool = false, kwargs...)
+                        ap::AncestralProbs; kwargs...)
     return _stochastic_map(tr, ss, w, dp, ap.branch_top[root_node(tr), :],
-                           _TransitionCache(q, r_float32); kwargs...)
+                           _TransitionCache(q); kwargs...)
 end
 
 function _stochastic_map(tr::BGTree, ss::StateSpace, w::CladogenesisWeights,
-                         dp::DownpassResult, root_probs, transitions::_TransitionCache;
+                         dp::DownpassResult, root_probs, transitions;
                          jumps = Dict{Int,_JumpRow}(),
                         seedval::Integer = 0,
-                        rng::Union{Nothing,RRng} = nothing,
+                        rng::Union{Nothing,AbstractRNG} = nothing,
                         maxtries::Integer = 40000,
                         min_branchlength::Real = 1e-6,
                         include_null_range::Bool = ss.include_null_range,
@@ -364,11 +352,10 @@ function _stochastic_map(tr::BGTree, ss::StateSpace, w::CladogenesisWeights,
                         sampling_indices::Union{Nothing,Vector{Int}} = nothing,
                         sampling_size::Int = 0)
     q = transitions.q
-    r_float32 = transitions.exact
-    rng === nothing && (rng = RRng(seedval))
+    rng === nothing && (rng = _seed_rng(seedval))
     nn = nnodes(tr)
     ns = nstates(ss)
-    rs = row_sums(w, ns; r_float32 = r_float32)
+    rs = row_sums(w, ns)
     ranges = [state_text(ss, i; split = false) for i in 1:ns]
     pt = prt_table(tr)
 
@@ -383,7 +370,7 @@ function _stochastic_map(tr::BGTree, ss::StateSpace, w::CladogenesisWeights,
     # 1. Global root state.  A stratified caller that already sampled it passes
     # it in, which is what R's `stochastic_mapping_on_stratified()` does: the
     # root draw uses the map's own seed, not the piece's.
-    node_states[root] = root_state === nothing ? r_sample_prob(rng, root_probs) :
+    node_states[root] = root_state === nothing ? _sample_prob(rng, root_probs) :
                                                 Int(root_state)
 
     # 2. Reverse ape's pruningwise order for the root-to-tip uppass.
@@ -407,12 +394,11 @@ function _stochastic_map(tr::BGTree, ss::StateSpace, w::CladogenesisWeights,
             if renormalize_branch_bottom
                 # R normalizes the collected stratified branch-bottom table a
                 # second time before using it for split sampling.
-                left_likes ./= r_sum(left_likes, r_float32)
-                right_likes ./= r_sum(right_likes, r_float32)
+                left_likes ./= sum(left_likes)
+                right_likes ./= sum(right_likes)
             end
             left_dec, right_dec = _sample_split(rng, probs_anc, w, rs,
-                                                left_likes, right_likes,
-                                                r_float32)
+                                                left_likes, right_likes)
         end
 
         left_corner[anc] = left_dec
@@ -423,7 +409,7 @@ function _stochastic_map(tr::BGTree, ss::StateSpace, w::CladogenesisWeights,
         # 3. Push each corner up its branch, combine with the downpass, sample.
         for (child, dec) in ((l, left_dec), (r, right_dec))
             # The branch-bottom state is known, so select its transition row.
-            top = transitions(branch_length(tr, child))[dec, :]
+            top = _transition_row(transitions, branch_length(tr, child), dec)
             if include_null_range && !allow_null_tips
                 top[1] = 0.0
             end
@@ -432,8 +418,8 @@ function _stochastic_map(tr::BGTree, ss::StateSpace, w::CladogenesisWeights,
             # R normalises here and then again inside sample(); the second
             # division is a no-op mathematically but not in the last bit, so
             # keep both to stay bit-identical.
-            probs ./= r_sum(probs, r_float32)
-            node_states[child] = r_sample_prob(rng, probs)
+            probs ./= sum(probs)
+            node_states[child] = _sample_prob(rng, probs)
         end
 
         # 4. Simulate the anagenetic events on both daughter branches.
@@ -448,8 +434,7 @@ function _stochastic_map(tr::BGTree, ss::StateSpace, w::CladogenesisWeights,
                                         maxtries = maxtries,
                                         manual_history = manual_history,
                                         sampling_indices = sampling_indices,
-                                        sampling_size = sampling_size,
-                                        r_float32 = r_float32)
+                                        sampling_size = sampling_size)
             for e in evs
                 push!(branch_events[child], _retag(e, child))
             end
@@ -505,26 +490,24 @@ end
 
 """
     run_bsm(tr, ss, q, w, dp, ap; seedval, n_maps = 50, kwargs...)
-        -> (Vector{BSMResult}, RRng)
+        -> (Vector{BSMResult}, Xoshiro)
 
-Draw `n_maps` stochastic maps, mirroring R's `runBSM()`.  Map `m` is seeded
-with `seedval + m`, and the returned [`RRng`](@ref) is the state left by the
-last map — R's global stream continues from there, so
-[`simulate_source_areas!`](@ref) must use this object to reproduce R's
-source-area draws.
+Draw `n_maps` stochastic maps. Map `m` is seeded with `seedval + m`, and the
+returned generator is the state left by the last map for subsequent
+source-area sampling.
 """
 function run_bsm(tr::BGTree, ss::StateSpace, q::AbstractMatrix,
                  w::CladogenesisWeights, dp::DownpassResult, ap::AncestralProbs;
-                 seedval::Integer, n_maps::Integer = 50, r_float32::Bool = false, kwargs...)
+                 seedval::Integer, n_maps::Integer = 50, kwargs...)
     n_maps > 0 || throw(ArgumentError("n_maps must be positive"))
     maps = Vector{BSMResult}(undef, n_maps)
     lengths = n_maps > 1 ? (branch_length(tr, n) for n in pruning_order(tr)) : nothing
-    transitions = _TransitionCache(q, r_float32; batch_lengths = lengths)
+    transitions = _TransitionCache(q; batch_lengths = lengths)
     root_probs = ap.branch_top[root_node(tr), :]
     jumps = Dict{Int,_JumpRow}()
     local rng
     for m in 1:n_maps
-        rng = RRng(seedval + m)
+        rng = _seed_rng(seedval + m)
         maps[m] = _stochastic_map(tr, ss, w, dp, root_probs, transitions;
                                    seedval = seedval + m, rng = rng, jumps = jumps, kwargs...)
     end
@@ -533,7 +516,7 @@ end
 
 """
     run_bsm(tr, ss, model, dp, ap; seedval, n_maps = 50, kwargs...)
-        -> (Vector{BSMResult}, RRng)
+        -> (Vector{BSMResult}, Xoshiro)
 
 Convenience form that builds `Q` and the cladogenesis weights from `model`.
 """
@@ -548,19 +531,19 @@ end
     run_bsm(tr, ss, model, strat, tipcl; seedval, n_maps=50, kwargs...)
         -> Vector{BSMResult}
 
-Draw time-stratified maps using `seedval + m` for map `m`, as in R's
-`runBSM`. The maps share the same prepared inputs. Pass `r_float32=true` for
-R-compatible numerics. With `return_rng=true`, return `(maps, rng)` with the final map's RNG state for
-subsequent source-area sampling. The default returns only the maps.
+Draw time-stratified maps using `seedval + m` for map `m`. The maps share the
+same prepared inputs. With `return_rng=true`, return `(maps, rng)` with the
+final map's RNG state for subsequent source-area sampling. The default returns
+only the maps.
 Errors propagate and no retry or partial-result policy is applied.
 """
 function run_bsm(tr::BGTree, ss::StateSpace, model::Model,
                  strat::Stratification, tipcl::AbstractMatrix;
                  seedval::Integer, n_maps::Integer = 50,
-                 min_branchlength::Real = 1e-6, r_float32::Bool = false,
+                 min_branchlength::Real = 1e-6,
                  return_rng::Bool = false, kwargs...)
     n_maps > 0 || throw(ArgumentError("n_maps must be positive"))
-    inputs = _prepare_stratified_map(tr, ss, model, strat, tipcl, min_branchlength, r_float32)
+    inputs = _prepare_stratified_map(tr, ss, model, strat, tipcl, min_branchlength)
     maps = BSMResult[]
     rng = nothing
     for m in 1:n_maps
@@ -574,9 +557,8 @@ end
 
 # Sample one cladogenesis scenario given a one-hot ancestral state, exactly as
 # R's `calc_uppass_scenario_probs_new2()` + `sample_uppass_split_scenario...`.
-function _sample_split(rng::RRng, probs_anc::Vector{Float64},
-                       w::CladogenesisWeights, rs, left_likes, right_likes,
-                       exact::Bool = false)
+function _sample_split(rng::AbstractRNG, probs_anc::Vector{Float64},
+                       w::CladogenesisWeights, rs, left_likes, right_likes)
     nscen = length(w.weight)
     rel = Vector{Float64}(undef, nscen)
     for k in 1:nscen
@@ -588,10 +570,10 @@ function _sample_split(rng::RRng, probs_anc::Vector{Float64},
         rel[k] = probs_anc[a] * left_likes[w.left[k]] * right_likes[w.right[k]] *
                  (w.weight[k] / rs[a])
     end
-    total = r_sum(rel, exact)
+    total = sum(rel)
     total > 0 || error("all split-scenario probabilities are zero")
     rel ./= total
-    k = r_sample_prob(rng, rel)
+    k = _sample_prob(rng, rel)
     return w.left[k], w.right[k]
 end
 
@@ -641,20 +623,14 @@ end
 """
     stochastic_map_stratified(tr, ss, model, strat, tipcl; seedval, kwargs...)
 
-Draw one time-stratified stochastic map, mirroring R's
-`stochastic_mapping_on_stratified()`.
-
-The default uses Float64 calculations. Set `r_float32=true` to use R-compatible
-rounding and matrix exponentiation when comparing fixed-seed results with R.
+Draw one time-stratified stochastic map using Julia's Float64 calculations and
+`Xoshiro` random number generator.
 
 The tree is walked from the oldest stratum to the youngest.  Each stratum has
 its own rate matrix, restricted to the states its `areas_allowed` /
 `areas_adjacency` blocks permit; every piece is simulated conditional on the
 state already known at the bottom of the stratigraphic column, and the states
 it ends with become the bottoms of the pieces in the younger stratum.
-
-R reseeds before **every** piece (`seedval + counter * 90127`), so the maps are
-not one continuous stream; [`next_piece_seed`](@ref) reproduces that chain.
 
 Returns a [`BSMResult`](@ref) in the original node numbering.  Cladogenesis
 labels are only produced inside subtree pieces, since a single-branch segment
@@ -667,30 +643,32 @@ function stochastic_map_stratified(tr::BGTree, ss::StateSpace, model::Model,
                                    min_branchlength::Real = 1e-6,
                                    manual_history::Bool = true,
                                    verbose::Bool = false,
-                                   r_float32::Bool = false,
                                    return_rng::Bool = false)
-    inputs = _prepare_stratified_map(tr, ss, model, strat, tipcl, min_branchlength, r_float32)
+    inputs = _prepare_stratified_map(tr, ss, model, strat, tipcl, min_branchlength)
     return _stochastic_map_stratified(tr, ss, inputs; seedval = seedval, maxtries = maxtries,
         min_branchlength = min_branchlength, manual_history = manual_history, verbose = verbose,
         return_rng = return_rng)
 end
 
-function _prepare_stratified_map(tr, ss, model, strat, tipcl, min_branchlength, r_float32)
+function _prepare_stratified_map(tr, ss, model, strat, tipcl, min_branchlength)
     geometry = _stratified_geometry(tr, ss, strat)
     (; node_times, b, pieces, spaces) = geometry
-    caches = _stratified_transitions(model, strat, geometry, r_float32, true)
-    all_cond, all_bottom, _, snaps = _stratified_downpass(tr, ss, tipcl, model, strat, geometry;
-        r_float32 = r_float32, save_snapshots = true, caches = caches)
-    ap = _stratified_uppass(tr, ss, model, strat, geometry, all_cond, all_bottom, caches;
-                           r_float32 = r_float32)
+    # Sparse transition actions avoid materialising every branch matrix.
+    action_caches = _stratified_transition_actions(model, strat, geometry)
+    all_cond, all_bottom, _, snaps, piece_downpasses = _stratified_downpass(
+        tr, ss, tipcl, model, strat, geometry, save_snapshots = true, caches = action_caches,
+        return_piece_downpasses = true)
+    ap = _stratified_uppass(tr, ss, model, strat, geometry, all_cond, all_bottom, action_caches)
+    matrix_caches = all(c -> c isa _TransitionCache, action_caches) ? action_caches :
+                    _stratified_matrix_caches(action_caches, geometry)
     bi = _stratified_bsm_inputs(model, strat, ap.branch_top[root_node(tr), :],
-                                geometry; r_float32 = r_float32, caches = caches)
+                                geometry, caches = matrix_caches)
     ns = nstates(ss)
     ranks = _postorder_rank(tr)
     nper = length(pieces)
     layers = map(eachindex(pieces)) do i
         keep = bi.keep[i]
-        transitions = caches[i]
+        transitions = action_caches[i]
         qbig = _expand_q(bi.q[i], keep, ns)
         order = [(j, p) for (j, p) in enumerate(pieces[i])]
         if i < nper
@@ -702,25 +680,13 @@ function _prepare_stratified_map(tr, ss, model, strat, tipcl, min_branchlength, 
             end
             sort!(order, by = x -> ranks[x[2].node])
         end
-        # Subtree roots are sampled by the driver. The subtree map only uses
-        # the downpass, so no separate ancestral reconstruction is needed.
-        downpasses = map(pieces[i]) do p
-            p.kind == :subtree || return nothing
-            sub = p.sub
-            tipmat = Matrix{Float64}(undef, ntips(sub), length(keep))
-            for (k, u) in enumerate(p.tip_orig)
-                tipmat[k, :] .= snaps[i][u, keep]
-            end
-            any(isnan, tipmat) &&
-                throw(ArgumentError("no downpass message at a subtree tip of stratum $i"))
-            return _downpass(sub, spaces[i], tipmat, bi.wl[i], transitions;
-                             min_branchlength = min_branchlength, rootedge = p.length > 0)
-        end
+        # Reuse the downpass computed while preparing the stratified likelihood.
+        downpasses = piece_downpasses[i]
         (; qbig, transitions, order, downpasses, jumps = Dict{Int,_JumpRow}(),
            full_jumps = Dict{Int,_JumpRow}())
     end
     ranges = [state_text(ss, i; split = false) for i in 1:ns]
-    return (; node_times, b, spaces, snaps, bi, layers, r_float32, ranges)
+    return (; node_times, b, spaces, snaps, bi, layers, ranges)
 end
 
 function _stochastic_map_stratified(tr, ss, inputs; seedval::Integer,
@@ -729,7 +695,7 @@ function _stochastic_map_stratified(tr, ss, inputs; seedval::Integer,
                                     manual_history::Bool = true,
                                     verbose::Bool = false,
                                     return_rng::Bool = false)
-    (; node_times, b, spaces, snaps, bi, layers, r_float32) = inputs
+    (; node_times, b, spaces, snaps, bi, layers) = inputs
     nper = length(layers)
 
     nn = nnodes(tr)
@@ -743,11 +709,8 @@ function _stochastic_map_stratified(tr, ss, inputs; seedval::Integer,
     branch_events = [AnaEvent[] for _ in 1:nn]
 
     root = root_node(tr)
-    rng = RRng(seedval)
-    node_states[root] = r_sample_prob(rng, bi.root_probs)
-
-    counter = 1
-    seed = Int(seedval)
+    rng = _seed_rng(seedval)
+    node_states[root] = _sample_prob(rng, bi.root_probs)
 
     for i in nper:-1:1
         keep = bi.keep[i]
@@ -762,13 +725,6 @@ function _stochastic_map_stratified(tr, ss, inputs; seedval::Integer,
         (; qbig, transitions, order, downpasses, jumps, full_jumps) = layers[i]
         for (j, p) in order
             if p.kind == :phantom
-                # R reseeds for both the draw and the skipped phantom history.
-                counter += 1
-                seed = next_piece_seed(seed, counter)
-                rng = RRng(seed)
-                counter += 1
-                seed = next_piece_seed(seed, counter)
-                rng = RRng(seed)
                 continue
             end
             if p.kind == :subbranch
@@ -782,25 +738,17 @@ function _stochastic_map_stratified(tr, ss, inputs; seedval::Integer,
                                         "for stratum $i"))
                 fossil_in_bin = is_tip(tr, p.node) && node_times[p.node] >= 0.001 &&
                                 b[i] <= node_times[p.node] < b[i + 1]
-                probs = fossil_in_bin ? tl ./ r_sum(tl, r_float32) :
-                        stratified_branch_top_probs(bi, i, j, bot, tl; r_float32 = r_float32)
-                # R burns one counter value for the branch-top sample and a
-                # second one for the anagenetic history, each on its own stream.
-                counter += 1
-                seed = next_piece_seed(seed, counter)
-                verbose && @info "piece" i j p.node p.kind counter seed
-                rng = RRng(seed)
-                k = r_sample_prob(rng, probs)
+                probs = fossil_in_bin ? tl ./ sum(tl) :
+                        stratified_branch_top_probs(bi, i, j, bot, tl)
+                verbose && @info "piece" i j p.node p.kind
+                k = _sample_prob(rng, probs)
                 node_states[p.node] = keep[k]
                 cut_states[p.node] = node_states[p.node]
                 brbot_states[p.node] == 0 && (brbot_states[p.node] = bot)
 
                 blen = fossil_in_bin ? b[i + 1] - round(node_times[p.node]; digits = 7) : p.length
                 if blen > 0
-                    counter += 1
-                    seed = next_piece_seed(seed, counter)
-                    rng = RRng(seed)
-                    verbose && @info "  history" i j p.node counter seed
+                    verbose && @info "  history" i j p.node
                     # R's abs_time_at_branch_bottom =
                     # `time_top + SUBtime_bp + brlen` = `b[i+1] + SUBtime_bp`.
                     # In the youngest stratum the subbranch's bottom is an
@@ -817,8 +765,7 @@ function _stochastic_map_stratified(tr, ss, inputs; seedval::Integer,
                                                 abs_time_bottom = b[i + 1] +
                                                                   time_offset,
                                                 maxtries = maxtries,
-                                                manual_history = manual_history,
-                                                r_float32 = r_float32)
+                                                manual_history = manual_history)
                     for e in evs
                         push!(branch_events[p.node], _retag(e, p.node))
                     end
@@ -826,15 +773,12 @@ function _stochastic_map_stratified(tr, ss, inputs; seedval::Integer,
                 continue
             end
 
-            counter += 1
-            seed = next_piece_seed(seed, counter)
-            verbose && @info "piece" i j p.node p.kind counter seed
+            verbose && @info "piece" i j p.node p.kind
 
             # Subtree piece: run the ordinary map on the sub-tree, with the
             # stratum's state space and a fresh stream.
             sub = p.sub
             dp = downpasses[j]::DownpassResult
-            rng = RRng(seed)
             if p.node == root
                 # The global root state was sampled once with the base seed
                 # before the stratum loop; R's recursion sees that row already
@@ -859,7 +803,7 @@ function _stochastic_map_stratified(tr, ss, inputs; seedval::Integer,
                 # the likelihood paths, which pre-multiply.  With d != e the
                 # two directions differ, so select the row of exp(tQ).
                 kbot = findfirst(==(bot), keep)
-                topv = vec(transitions(p.length)[kbot, :])
+                topv = _transition_row(transitions, p.length, kbot)
                 ri = ntips(sub) + findfirst(==(p.node), p.internal_orig)
                 drow = dp.node_condlikes[ri, :]
                 downs = drow ./ sum(drow)
@@ -867,15 +811,14 @@ function _stochastic_map_stratified(tr, ss, inputs; seedval::Integer,
                     topv[1] = 0.0
                     downs[1] = 0.0
                 end
-                rs_sub = r_sample_prob(rng, topv .* downs)
+                rs_sub = _sample_prob(rng, topv .* downs)
                 if p.length > 0
                     evs = _stochastic_map_branch(rng, p.length, bot,
                                                 keep[rs_sub], qbig, ss, inputs.ranges;
                                                 jumps = full_jumps,
                                                 abs_time_bottom = b[i + 1],
                                                 maxtries = maxtries,
-                                                manual_history = manual_history,
-                                                r_float32 = r_float32)
+                                                manual_history = manual_history)
                     for e in evs
                         push!(branch_events[p.node], _retag(e, p.node))
                     end

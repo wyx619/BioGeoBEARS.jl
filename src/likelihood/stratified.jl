@@ -124,20 +124,18 @@ function stratified_loglikelihood(tr::BGTree, ss::StateSpace, tipcl::AbstractMat
                                   model::Model, strat::Stratification;
                                   dense::Bool = false,
                                   min_branchlength::Real = 1e-6,
-                                  fixnode = nothing, fixlikes = nothing,
-                                  r_float32::Bool = false)
+                                  fixnode = nothing, fixlikes = nothing)
     all_cond = stratified_condlikes(tr, ss, tipcl, model, strat;
                                     dense = dense,
                                     min_branchlength = min_branchlength,
-                                    fixnode = fixnode, fixlikes = fixlikes,
-                                    r_float32 = r_float32)
-    return _stratified_condlikes_loglik(all_cond, r_float32)
+                                    fixnode = fixnode, fixlikes = fixlikes)
+    return _stratified_condlikes_loglik(all_cond)
 end
 
-function _stratified_condlikes_loglik(all_cond::AbstractMatrix, r_float32::Bool)
+function _stratified_condlikes_loglik(all_cond::AbstractMatrix)
     ll = 0.0
     for n in axes(all_cond, 1)
-        s = r_sum(view(all_cond, n, :), r_float32)
+        s = sum(view(all_cond, n, :))
         s > 0 || return -Inf
         ll += log(s)
     end
@@ -158,13 +156,12 @@ function stratified_condlikes(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                               model::Model, strat::Stratification;
                               dense::Bool = false,
                               min_branchlength::Real = 1e-6,
-                              fixnode = nothing, fixlikes = nothing,
-                              r_float32::Bool = false)
+                              fixnode = nothing, fixlikes = nothing)
     all_cond, _, _, _ = _stratified_downpass(tr, ss, tipcl, model, strat;
                                           dense = dense,
                                           min_branchlength = min_branchlength,
                                           fixnode = fixnode, fixlikes = fixlikes,
-                                          r_float32 = r_float32, likelihood_only = true)
+                                          likelihood_only = true)
     return all_cond
 end
 
@@ -188,8 +185,9 @@ function _stratified_downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                               dense::Bool = false,
                               min_branchlength::Real = 1e-6,
                               fixnode = nothing, fixlikes = nothing,
-                              r_float32::Bool = false, save_snapshots::Bool = false,
-                              likelihood_only::Bool = false, caches = nothing)
+                              save_snapshots::Bool = false,
+                              likelihood_only::Bool = false, caches = nothing,
+                              return_piece_downpasses::Bool = false)
     size(tipcl) == (ntips(tr), nstates(ss)) ||
         throw(ArgumentError("tip_condlikes is $(size(tipcl)), expected " *
                             "($(ntips(tr)), $(nstates(ss)))"))
@@ -225,6 +223,9 @@ function _stratified_downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
     # the bottom of every node's branch from everything younger.  The
     # stratified stochastic map conditions each piece on exactly this.
     snaps = Vector{Matrix{Float64}}(undef, save_snapshots ? nper : 0)
+    piece_downpasses = return_piece_downpasses ?
+                       [Vector{Union{Nothing,DownpassResult}}(undef, length(pieces[i])) for i in 1:nper] :
+                       nothing
 
     for i in 1:nper
         if save_snapshots
@@ -243,17 +244,17 @@ function _stratified_downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
         transitions = if caches !== nothing
             caches[i]
         else
-            q = qmatrix(sub_ss, m; dispersal_multipliers = mult, r_float32 = r_float32)
-            if likelihood_only && !dense && !r_float32 &&
+            q = qmatrix(sub_ss, m; dispersal_multipliers = mult)
+            if likelihood_only && !dense &&
                nstates(sub_ss) >= _SPARSE_LIKELIHOOD_MIN_STATES
                 _sparse_transitions(q)
             else
-                _TransitionCache(dense ? Matrix(q) : q, r_float32)
+                _TransitionCache(dense ? Matrix(q) : q)
             end
         end
-        w = cladogenesis_weights(sub_ss, m; dispersal_multipliers = mult, r_float32 = r_float32)
+        w = cladogenesis_weights(sub_ss, m; dispersal_multipliers = mult)
 
-        for p in pieces[i]
+        for (jj, p) in enumerate(pieces[i])
             v = p.node
 
             if p.kind == :subbranch
@@ -279,6 +280,7 @@ function _stratified_downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                            rootedge = p.length > 0,
                            fixnode = fx === nothing ? nothing : fx[1],
                            fixlikes = fx === nothing ? nothing : fx[2])
+            return_piece_downpasses && (piece_downpasses[i][jj] = res)
 
             for (k, u) in enumerate(p.internal_orig)
                 sub_idx = ntips(sub) + k
@@ -304,7 +306,8 @@ function _stratified_downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
 
     all_bottom[root_node(tr), :] .= NaN
 
-    return all_cond, all_bottom, pieces, snaps
+    result = (all_cond, all_bottom, pieces, snaps)
+    return return_piece_downpasses ? (result..., piece_downpasses) : result
 end
 
 function _subbranch_length(tr, p, node_times, boundary)
@@ -344,7 +347,7 @@ function _stratified_fit_loglikelihood!(buffers, tr, model, geometry)
         ss, keep = geometry.spaces[i], geometry.keeps[i]
         q = _fit_qmatrix!(layer.rates, ss, model, layer.mult)
         transitions = nstates(ss) >= _SPARSE_LIKELIHOOD_MIN_STATES ?
-                      _sparse_transitions(q) : _TransitionCache(q, false)
+                      _sparse_transitions(q) : _TransitionCache(q)
         w = _fit_weights!(layer.weights, ss, model, layer.mult)
         rs = row_sums(w, length(keep))
         for (idx, p) in enumerate(geometry.pieces[i])
@@ -367,7 +370,7 @@ function _stratified_fit_loglikelihood!(buffers, tr, model, geometry)
             carried[keep, p.node] .= layer.left
         end
     end
-    return _stratified_condlikes_loglik(cond, false)
+    return _stratified_condlikes_loglik(cond)
 end
 
 function stratified_loglikelihood(tr::BGTree, ss::StateSpace, tips::TipRanges,
@@ -404,41 +407,45 @@ function stratified_ancestral_probs(tr::BGTree, ss::StateSpace,
                                     strat::Stratification;
                                     dense::Bool = false,
                                     min_branchlength::Real = 1e-6,
-                                    fixnode = nothing, fixlikes = nothing,
-                                    r_float32::Bool = false)
+                                    fixnode = nothing, fixlikes = nothing)
     geometry = _stratified_geometry(tr, ss, strat)
     return _stratified_ancestral_probs(tr, ss, tipcl, model, strat, geometry;
         dense = dense, min_branchlength = min_branchlength,
-        fixnode = fixnode, fixlikes = fixlikes, r_float32 = r_float32)
+        fixnode = fixnode, fixlikes = fixlikes)
 end
 
-# Both passes traverse the same edges. Keep a bounded set of transition
-# matrices across all layers, with a separate Q for each state space.
-function _stratified_transitions(model, strat, geometry, exact, dense)
+# Transition matrices are cached only when a caller explicitly needs dense
+# matrices. Likelihood and ancestral passes use sparse actions by default.
+function _stratified_transitions(model, strat, geometry, dense)
     m = linked(model)
-    remaining = 16 << 20
     return map(eachindex(geometry.spaces)) do i
         mult = isempty(strat.dispersal_multipliers) ? nothing : strat.dispersal_multipliers[i]
-        q = qmatrix(geometry.spaces[i], m; dispersal_multipliers = mult, r_float32 = exact)
-        times = Set{Float64}()
-        for p in geometry.pieces[i]
-            push!(times, p.length)
-            p.sub === nothing && continue
-            for n in pruning_order(p.sub)
-                push!(times, branch_length(p.sub, n))
-            end
-        end
-        bytes = sizeof(Float64) * length(q)
-        capacity = min(length(times), remaining ÷ bytes)
-        remaining -= capacity * bytes
-        _TransitionCache(dense ? Matrix(q) : q, exact, Dict{Float64,Matrix{Float64}}(),
-                         capacity, exact ? nothing : _PadeWorkspace(size(q, 1)))
+        q = qmatrix(geometry.spaces[i], m; dispersal_multipliers = mult)
+        return _TransitionCache(dense ? Matrix(q) : q)
     end
 end
 
+function _stratified_transition_actions(model, strat, geometry)
+    m = linked(model)
+    return map(eachindex(geometry.spaces)) do i
+        mult = isempty(strat.dispersal_multipliers) ? nothing : strat.dispersal_multipliers[i]
+        q = qmatrix(geometry.spaces[i], m; dispersal_multipliers = mult)
+        nstates(geometry.spaces[i]) >= _SPARSE_LIKELIHOOD_MIN_STATES ?
+            _sparse_transitions(q) : _TransitionCache(q)
+    end
+end
+
+function _stratified_matrix_caches(actions, geometry)
+    return map(eachindex(actions)) do i
+        actions[i] isa _TransitionCache && return actions[i]
+        lengths = [p.length for p in geometry.pieces[i] if p.kind == :subbranch]
+        return _TransitionCache(Matrix(actions[i].q); batch_lengths = lengths)
+    end
+end
+
+
 function _stratified_ancestral_probs(tr, ss, tipcl, model, strat, geometry; kwargs...)
-    caches = _stratified_transitions(model, strat, geometry, get(kwargs, :r_float32, false),
-                                     get(kwargs, :dense, false))
+    caches = _stratified_transition_actions(model, strat, geometry)
     all_cond, all_bottom, _, _ = _stratified_downpass(tr, ss, tipcl, model, strat, geometry;
                                                     caches = caches, kwargs...)
     return _stratified_uppass(tr, ss, model, strat, geometry, all_cond, all_bottom, caches; kwargs...)
@@ -446,7 +453,7 @@ end
 
 function _stratified_uppass(tr, ss, model, strat, geometry, all_cond, all_bottom, caches;
                            dense::Bool = false, min_branchlength::Real = 1e-6,
-                           fixnode = nothing, fixlikes = nothing, r_float32::Bool = false)
+                           fixnode = nothing, fixlikes = nothing)
     (; node_times, b, pieces, keeps, spaces) = geometry
     m = linked(model)
     nper = length(pieces)
@@ -487,7 +494,6 @@ function _stratified_uppass(tr, ss, model, strat, geometry, all_cond, all_bottom
 
         transitions = caches[i]
         w = cladogenesis_weights(sub_ss, m; dispersal_multipliers = mult,
-                                 r_float32 = r_float32,
                                  founder_multiplier = up_founder_m[i])
 
         for (jj, p) in enumerate(pieces[i])
@@ -508,7 +514,7 @@ function _stratified_uppass(tr, ss, model, strat, geometry, all_cond, all_bottom
                 if node_times[v] < b[i]
                     piece_top[i][jj] = Vector{Float64}(anc_bottom)
                 else
-                    raw = vec(transitions(p.length)' * anc_bottom[keep])
+                    raw = _apply_transition_transpose(transitions, p.length, anc_bottom[keep])
                     ss.include_null_range && (raw[1] = 0.0)
                     s = sum(raw)
                     s > 0 && (raw ./= s)
@@ -532,7 +538,7 @@ function _stratified_uppass(tr, ss, model, strat, geometry, all_cond, all_bottom
                 anc_bot_branch = k == 0 ? prev_bot : view(prev_bot, k, :)
 
                 if p.length > 0
-                    raw = vec(transitions(p.length)' * anc_bottom[keep])
+                    raw = _apply_transition_transpose(transitions, p.length, anc_bottom[keep])
                     ss.include_null_range && (raw[1] = 0.0)
                     s = sum(raw)
                     s > 0 && (raw ./= s)
@@ -627,7 +633,7 @@ end
 # The uppass loop for one piece.  Identical in structure to `ancestral_probs`,
 # except that the root's branch-top probability is supplied instead of being
 # uniform, and the sister downpass probabilities are the piece's own.
-function _uppass_piece(sub::BGTree, ss::StateSpace, transitions::_TransitionCache,
+function _uppass_piece(sub::BGTree, ss::StateSpace, transitions,
                        w::CladogenesisWeights, down_bottom::Matrix{Float64},
                        root_top::Vector{Float64}, min_branchlength::Real,
                        fixes = nothing)
@@ -658,21 +664,21 @@ function _uppass_piece(sub::BGTree, ss::StateSpace, transitions::_TransitionCach
 
             _uppass_child!(view(ub, anc, :), split, view(ut, mother, :),
                            view(down_bottom, sister, :), !sister_is_left)
-            ut[anc, :] .= vec(transitions(branch_length(sub, anc))' *
-                              view(ub, anc, :))
+            ut[anc, :] .= _apply_transition_transpose(transitions, branch_length(sub, anc),
+                                                      view(ub, anc, :))
         end
 
         if is_tip(sub, l)
             _uppass_child!(view(ub, l, :), split, view(ut, anc, :),
                            view(down_bottom, r, :), true)
-            ut[l, :] .= vec(transitions(branch_length(sub, l))' *
-                            view(ub, l, :))
+            ut[l, :] .= _apply_transition_transpose(transitions, branch_length(sub, l),
+                                                    view(ub, l, :))
         end
         if is_tip(sub, r)
             _uppass_child!(view(ub, r, :), split, view(ut, anc, :),
                            view(down_bottom, l, :), false)
-            ut[r, :] .= vec(transitions(branch_length(sub, r))' *
-                            view(ub, r, :))
+            ut[r, :] .= _apply_transition_transpose(transitions, branch_length(sub, r),
+                                                    view(ub, r, :))
         end
 
         # R's fixnode-on-uppass block: applied at the end of the node's turn,
@@ -817,7 +823,7 @@ function Base.show(io::IO, s::StratifiedBSMInputs)
 end
 
 """
-    stratified_bsm_inputs(tr, ss, model, strat, ap; r_float32 = false)
+    stratified_bsm_inputs(tr, ss, model, strat, ap)
 
 Precompute the stratified stochastic-mapping inputs: one rate matrix and
 cladogenesis table per stratum (restricted to that stratum's allowed states),
@@ -828,15 +834,13 @@ Grouping by stratum keeps each subbranch transition matrix next to the
 piece that uses it.
 """
 function stratified_bsm_inputs(tr::BGTree, ss::StateSpace, model::Model,
-                               strat::Stratification, ap::AncestralProbs;
-                               r_float32::Bool = false)
+                               strat::Stratification, ap::AncestralProbs)
     geometry = _stratified_geometry(tr, ss, strat)
     return _stratified_bsm_inputs(model, strat, ap.branch_top[root_node(tr), :],
-                                  geometry; r_float32 = r_float32)
+                                  geometry)
 end
 
-function _stratified_bsm_inputs(model, strat, root_probs, geometry; r_float32::Bool,
-                                caches = nothing)
+function _stratified_bsm_inputs(model, strat, root_probs, geometry; caches = nothing)
     (; b, pieces, keeps, spaces) = geometry
     nper = length(pieces)
     # R's get_inputs_for_stochastic_mapping() builds the BSM's split COO with
@@ -863,18 +867,18 @@ function _stratified_bsm_inputs(model, strat, root_probs, geometry; r_float32::B
         mult = isempty(strat.dispersal_multipliers) ? nothing :
                strat.dispersal_multipliers[i]
         sub_ss = spaces[i]
-        qs[i] = Matrix(qmatrix(sub_ss, m; dispersal_multipliers = mult,
-                               r_float32 = r_float32))
-        ws[i] = cladogenesis_weights(sub_ss, m; dispersal_multipliers = mult,
-                                     r_float32 = r_float32)
-        wls[i] = cladogenesis_weights(sub_ss, ml; dispersal_multipliers = mult,
-                                      r_float32 = r_float32)
-        rss[i] = row_sums(ws[i], length(keep); r_float32 = r_float32)
-        if caches !== nothing && caches[i].q != qs[i]
+        q_from_cache = caches !== nothing
+        qs[i] = q_from_cache ? Matrix(caches[i].q) :
+               Matrix(qmatrix(sub_ss, m; dispersal_multipliers = mult))
+        ws[i] = cladogenesis_weights(sub_ss, m; dispersal_multipliers = mult)
+        wls[i] = model_name(m) == "DEC" ? ws[i] :
+                 cladogenesis_weights(sub_ss, ml; dispersal_multipliers = mult)
+        rss[i] = row_sums(ws[i], length(keep))
+        if caches !== nothing && !q_from_cache && caches[i].q != qs[i]
             # A custom linked rate can differ from the sampling matrix.
-            caches[i] = _TransitionCache(qs[i], r_float32)
+            caches[i] = _TransitionCache(qs[i])
         end
-        transitions = caches === nothing ? _TransitionCache(qs[i], r_float32) : caches[i]
+        transitions = caches === nothing ? _TransitionCache(qs[i]) : caches[i]
         ps = Matrix{Float64}[]
         shared = nothing
         for p in pieces[i]
@@ -909,8 +913,7 @@ the corresponding row of the piece's transition matrix, weighted by
 ([`StratifiedBSMInputs`](@ref) `keep`).
 """
 function stratified_branch_top_probs(bi::StratifiedBSMInputs, stratum::Int,
-                                     piece::Int, bottom_state::Int, top_likes;
-                                     r_float32::Bool = true)
+                                     piece::Int, bottom_state::Int, top_likes)
     keep = bi.keep[stratum]
     pos = findfirst(==(bottom_state), keep)
     pos === nothing &&
@@ -921,27 +924,9 @@ function stratified_branch_top_probs(bi::StratifiedBSMInputs, stratum::Int,
                             "which has no single-branch transition matrix"))
     p = P[pos, :] .* top_likes
     p[1] = 0.0                       # the null range cannot survive
-    s = r_sum(p, r_float32)
+    s = sum(p)
     s > 0 || throw(ArgumentError("all branch-top probabilities are zero"))
     return p ./ s
-end
-
-"""
-    next_piece_seed(seedval, counter) -> Int
-
-R's stratified BSM reseeds before every piece and every sampled branch-top
-state:
-
-    counter += 1
-    seedval  = seedval + counter * 90127        # accumulated, not reset
-    seedval  = seedval mod 2147483647           # only when it overflows
-
-The accumulator is what makes the reseeding order-dependent, so a caller that
-skips a piece would desynchronise every later one.
-"""
-function next_piece_seed(seedval::Integer, counter::Integer)
-    s = Int(seedval) + Int(counter) * 90127
-    return s > 2147483647 ? mod(s, 2147483647) : s
 end
 
 function _check_stratification(tr::BGTree, strat::Stratification)

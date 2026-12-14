@@ -37,7 +37,7 @@ include("io/phylip.jl")
 include("io/config.jl")
 
 # simulate
-include("simulate/rng_r.jl")
+include("simulate/rng.jl")
 include("simulate/bsm.jl")
 include("simulate/forward.jl")
 include("simulate/events.jl")
@@ -73,10 +73,10 @@ export CladogenesisWeights, cladogenesis_weights
 export relative_probabilities_of_subsets, relative_probabilities_of_vicariants
 export maxent_probs
 
-export transition_matrix, apply_transition, apply_transition_transpose, r_sum
+export transition_matrix, apply_transition, apply_transition_transpose
 export DownpassResult, downpass, loglikelihood
 export Stratification, tree_pieces, stratified_bsm_inputs, StratifiedBSMInputs
-export stratified_branch_top_probs, next_piece_seed
+export stratified_branch_top_probs
 export stratified_loglikelihood, stratified_condlikes, stratified_ancestral_probs
 export AncestralProbs, ancestral_probs
 
@@ -84,7 +84,6 @@ export BGBFit, fit_model, nparams, paramvalue, ancprobs, fit_summary
 export fit_multiple_trees, summarize_tree_ancestry
 export aic, aicc, akaike_weights, summary_table
 
-export RRng, r_runif, r_rexp, r_sample_prob, r_sample_int, r_unif_index, r_rbits
 export AnaEvent, BSMResult, stochastic_map, stochastic_map_branch, run_bsm
 export simulate_biogeog_history
 export stochastic_map_stratified

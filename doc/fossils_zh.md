@@ -10,7 +10,7 @@
 using Random
 
 records = read_fossils("fossils.tsv")
-tree_with_fossils, added = add_fossils_randomly(tree, records; rng = MersenneTwister(42))
+tree_with_fossils, added = add_fossils_randomly(tree, records; rng = Xoshiro(42))
 tips_with_fossils = add_fossil_ranges(tips, added, records)
 fit = fit_model(tree_with_fossils, states, tips_with_fossils, Model(:DEC);
     use_ambiguities = true, calc_ancprobs = true)

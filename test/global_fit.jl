@@ -7,7 +7,7 @@ using BioGeoBEARS, Test, Random
     objective = (x, _) -> max(1.0 - 4 * (x[1] - 0.2)^2, 2.0 - 10 * (x[1] - 3.2)^2)
     fit = BioGeoBEARS._fit_model(objective, nothing, model, 10;
         algorithms = (:LN_BOBYQA,), maxeval = 100, ftol_rel = 1e-10,
-        xtol_rel = 0.0, nstarts = 1, rng = MersenneTwister(1), global_maxeval = 200)
+        xtol_rel = 0.0, nstarts = 1, rng = Xoshiro(1), global_maxeval = 200)
     @test fit.loglik ≈ 2.0 atol = 1e-7
     @test fit.model["d"] ≈ 3.2 atol = 1e-4
     @test model["d"] == 0.2
