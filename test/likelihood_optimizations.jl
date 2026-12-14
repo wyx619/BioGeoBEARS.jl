@@ -1,0 +1,157 @@
+using BioGeoBEARS, LinearAlgebra, SparseArrays, Test
+
+@testset "Stratified fits reuse only parameter-independent inputs" begin
+    B = BioGeoBEARS
+    data = joinpath(@__DIR__, "..", "validation", "data")
+    tips = read_lagrange_phylip(joinpath(data, "bsm_small.data"))
+    ss = StateSpace(tips.areanames)
+    times = read_times(joinpath(data, "bsm_small_times.txt"))
+    allowed = read_areas_allowed(joinpath(data, "bsm_small_areas.txt"))
+    mult = [[i == j ? 0.0 : (i + j + k) / 7 for i in 1:3, j in 1:3] for k in eachindex(times)]
+    mult[1][1, 2] = 0.0
+    strat = Stratification(times; areas_allowed = allowed, dispersal_multipliers = mult)
+    for tree in ("fossil_above", "fossil_below")
+        tr = read_tree(joinpath(data, "bsm_$(tree).newick"))
+        tc = tip_condlikes(tr, tips)
+        geometry = B._stratified_geometry(tr, ss, strat)
+        fixed = collect(range(0.1, 1.0; length = length(ss)))
+        for spec in (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ)
+            m = Model(spec)
+            buf = B._stratified_fit_workspace(tr, ss, tc, m, strat, geometry, root_node(tr), fixed)
+            for d in (0.12, 0.22, 0.12)
+                m["d"] = d
+                is_free(m, "j") && (m["j"] = 0.5d)
+                update_linked!(m)
+                ref = stratified_loglikelihood(tr, ss, tc, m, strat;
+                                              fixnode = root_node(tr), fixlikes = fixed)
+                @test isfinite(ref)
+                @test B._stratified_fit_loglikelihood!(buf, tr, m, geometry) == ref
+            end
+        end
+    end
+    large = StateSpace(string.(1:7))
+    dm = [(i + 2j) % 4 / 7 for i in 1:7, j in 1:7]
+    for switching in (true, false)
+        m = Model(:DIVALIKEJ)
+        switching && set_param!(m, "a"; kind = "free", est = 0.03)
+        rates = B._fit_rates(large, m, dm)
+        for d in (0.1, 1e-12, 0.1)
+            m["d"] = d
+            @test B._fit_qmatrix!(rates, large, m, dm) ==
+                  qmatrix(large, m; dispersal_multipliers = dm)
+        end
+    end
+end
+
+@testset "Founder split weights across evaluations" begin
+    B = BioGeoBEARS
+    ss = StateSpace(string.(1:5))
+    mult = [i == j ? 0.0 : (i + j) / 11 for i in 1:5, j in 1:5]
+    mult[2, 3] = 0.0
+    for spec in (:DECJ, :DIVALIKEJ, :BAYAREALIKEJ), dm in (nothing, mult)
+        m = Model(spec)
+        cache = B._fit_splits(ss, m, dm)
+        @test cache isa B._SplitTemplate
+        for j in (0.3, 0.0, 1e-31, param(m, "j").upper, 0.3)
+            set_param!(m, "j"; est = j)
+            update_linked!(m)
+            w = B._fit_weights!(cache, ss, m, dm)
+            ref = cladogenesis_weights(ss, m; dispersal_multipliers = dm)
+            @test w.weight == ref.weight
+            @test (w.ancestor, w.left, w.right) == (ref.ancestor, ref.left, ref.right)
+        end
+        set_param!(m, "mx01j"; kind = "free")
+        @test B._fit_splits(ss, m, dm) === nothing
+    end
+    m = Model(:DIVALIKEJ)
+    set_param!(m, "mx01j"; kind = "fixed", est = 0.5)
+    @test B._fit_splits(ss, m, mult) === nothing
+end
+
+@testset "Reused rate matrix and fit messages" begin
+    B = BioGeoBEARS
+    tr = read_tree("((A:0,B:0.1):0.6,(C:0.1,D:0.1):0.2);")
+    for n in (3, 5, 7), null in (false, true)
+        ss = StateSpace(string.(1:n); include_null_range = null)
+        tc = zeros(4, length(ss))
+        tc[1, 2] = tc[2, 2] = tc[3, 3] = tc[4, 4] = 1.0
+        m = Model(:DIVALIKEJ)
+        buffers = B._fit_workspace(tr, ss, m, tc)
+        for (d, e) in ((0.01, 0.13), (0.0, 0.0), (1e-17, 1e-15), (0.01, 0.13))
+            set_param!(m, "d"; est = d)
+            set_param!(m, "e"; est = e)
+            update_linked!(m)
+            q = B._fit_qmatrix!(buffers.rates, ss, m)
+            @test q == qmatrix(ss, m)
+            transitions = B._downpass_transitions(q, buffers.transitions)
+            w = cladogenesis_weights(ss, m)
+            @test B._fit_loglikelihood!(buffers, tr, ss, w, transitions) ==
+                  loglikelihood(tr, ss, m, tc)
+        end
+        set_param!(m, "a"; kind = "free", est = 0.005)
+        @test B._fit_workspace(tr, ss, m, tc).rates === nothing
+    end
+end
+
+@testset "Transition cache sizing" begin
+    q = spzeros(128, 128)
+    cache = BioGeoBEARS._TransitionCache(q, false; batch_lengths = repeat(1:78, 2))
+    @test cache.capacity == 78
+    @test cache(0.0) === cache(0.0)
+    capped = BioGeoBEARS._TransitionCache(q, true; batch_lengths = 1:1000)
+    @test capped.capacity * length(q) * sizeof(Float64) <= 16 << 20
+end
+
+@testset "Sparse likelihood transitions" begin
+    action = BioGeoBEARS._apply_transition
+    build = BioGeoBEARS._sparse_transitions
+    v = zeros(32)
+    v[end] = 1.0
+    @test action(build(spzeros(32, 32)), 2.0, v) == v
+    ss = StateSpace(string.(1:5))
+    m = Model(:DEC)
+    for (d, e) in ((0.0, 0.01), (0.01, 0.0), (0.2, 0.3), (1e-12, 0.5))
+        m["d"], m["e"] = d, e
+        q = qmatrix(ss, m)
+        transitions = build(q)
+        for t in (0.0, 1e-10, 0.7, 32 / transitions.rate, 40 / transitions.rate)
+            expected = exp(t * Matrix(q)) * v
+            got = action(transitions, t, v)
+            @test got ≈ expected rtol = 2e-13
+            @test got[1] == 0.0
+            @test action(transitions, t, zeros(32)) == zeros(32)
+        end
+        @test action(transitions, 0.5, -v) ≈ exp(0.5 * Matrix(q)) * (-v)
+    end
+    # A chain of rare transitions has a tiny, nonzero probability at its start.
+    q = spdiagm(0 => -ones(32), 1 => ones(31))
+    q[end, end] = 0.0
+    t = 0.001
+    got = action(build(q), t, v)
+    expected = sum(exp(-t) * t^k / Float64(factorial(big(k))) for k in 31:40)
+    @test got[1] ≈ expected rtol = 1e-13
+end
+
+@testset "Linked weights and sparse stratified fits" begin
+    tr = read_tree("((A:1,B:1):1,C:2);")
+    ss = StateSpace(string.(1:5))
+    tc = zeros(3, nstates(ss))
+    tc[1, 2] = tc[2, 3] = tc[3, 2] = 1.0
+    strat = Stratification([0.5, 3.0]; dispersal_multipliers = [ones(5, 5), fill(0.4, 5, 5)])
+    for spec in (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ)
+        m = Model(spec)
+        @test BioGeoBEARS._fixed_splits(m) == !is_free(m, "j")
+        is_free(m, "j") && (m["j"] = 0.1)
+        model = linked(m)
+        dp = downpass(tr, ss, tc, qmatrix(ss, model), cladogenesis_weights(ss, model))
+        @test loglikelihood(tr, ss, m, tc) ≈ dp.loglik atol = 1e-12
+        sparse_ll = stratified_loglikelihood(tr, ss, tc, m, strat)
+        dense_ll = stratified_loglikelihood(tr, ss, tc, m, strat; dense = true)
+        @test sparse_ll ≈ dense_ll atol = 1e-12
+    end
+    m = Model(:DECJ)
+    set_param!(m, "j"; kind = "fixed", est = 0.1)
+    @test BioGeoBEARS._fixed_splits(m)
+    fit = fit_model(tr, ss, tc, m, strat; algorithms = (:LN_BOBYQA,), maxeval = 20)
+    @test fit.loglik ≈ stratified_loglikelihood(tr, ss, tc, fit.model, strat; dense = true) atol = 1e-11
+end
