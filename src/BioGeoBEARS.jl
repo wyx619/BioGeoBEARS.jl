@@ -27,7 +27,9 @@ include("likelihood/detection.jl")
 
 # inference: optimisation and results
 include("inference/results.jl")
+include("inference/starts.jl")
 include("inference/optimize.jl")
+include("inference/parallel_fit.jl")
 include("inference/multiple_trees.jl")
 include("inference/model_selection.jl")
 
@@ -81,7 +83,7 @@ export stratified_branch_top_probs
 export stratified_loglikelihood, stratified_condlikes, stratified_ancestral_probs
 export AncestralProbs, ancestral_probs
 
-export BGBFit, fit_model, nparams, paramvalue, ancprobs, fit_summary
+export BGBFit, fit_model, fit_model_parallel, nparams, paramvalue, ancprobs, fit_summary
 export fit_multiple_trees, summarize_tree_ancestry
 export aic, aicc, akaike_weights, summary_table
 

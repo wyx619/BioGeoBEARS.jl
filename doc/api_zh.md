@@ -86,7 +86,7 @@
 
 | API | 用途 |
 | --- | --- |
-| `BGBFit`、`fit_model` | 最大似然拟合 |
+| `BGBFit`、`fit_model`、`fit_model_parallel` | 串行或并行最大似然拟合 |
 | `nparams`、`paramvalue`、`ancprobs`、`fit_summary` | 拟合结果访问 |
 | `fit_multiple_trees`、`summarize_tree_ancestry` | 多树拟合和汇总 |
 | `aic`、`aicc`、`akaike_weights`、`summary_table` | 模型比较 |

@@ -87,7 +87,7 @@ the source contain the full signatures and keyword details.
 
 | API | Purpose |
 | --- | --- |
-| `BGBFit`, `fit_model` | Maximum-likelihood fit |
+| `BGBFit`, `fit_model`, `fit_model_parallel` | Serial or parallel maximum-likelihood fitting |
 | `nparams`, `paramvalue`, `ancprobs`, `fit_summary` | Fit result accessors |
 | `fit_multiple_trees`, `summarize_tree_ancestry` | Multi-tree fitting and summaries |
 | `aic`, `aicc`, `akaike_weights`, `summary_table` | Model comparison |

@@ -104,17 +104,15 @@ function fit_model(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                    rng::AbstractRNG = Random.default_rng(),
                    calc_ancprobs::Bool = false,
                    penalty::Real = -1e50)
-    buffers = _fit_workspace(tr, ss, model, tipcl)
-    weights = _fit_splits(ss, model)
-    objective = (x, work) -> _loglik_at(x, tr, ss, work, penalty, buffers, weights)
+    objective_factory = () -> _nonstratified_fit_objective(tr, ss, tipcl, model, penalty)
     ancprobs_fn = calc_ancprobs ?
         (fitted -> ancestral_probs(tr, ss, tipcl, qmatrix(ss, fitted),
                                    cladogenesis_weights(ss, fitted))) : nothing
-    return _fit_model(objective, ancprobs_fn, model, ntips(tr);
-                      algorithms = algorithms, maxeval = maxeval,
-                      ftol_rel = ftol_rel, xtol_rel = xtol_rel,
-                      nstarts = nstarts, rng = rng, global_maxeval = global_maxeval,
-                      boundary_start = true)
+    return _fit_model_from_factory(objective_factory, ancprobs_fn, model, ntips(tr);
+                                   algorithms = algorithms, maxeval = maxeval,
+                                   ftol_rel = ftol_rel, xtol_rel = xtol_rel,
+                                   nstarts = nstarts, rng = rng, global_maxeval = global_maxeval,
+                                   boundary_start = true)
 end
 
 """
@@ -140,27 +138,18 @@ function fit_model(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                    penalty::Real = -1e50,
                    fixnode = nothing, fixlikes = nothing)
     geometry = _stratified_geometry(tr, ss, strat)
-    buffers = _stratified_fit_workspace(tr, ss, tipcl, model, strat, geometry, fixnode, fixlikes)
-    objective = (x, work) -> begin
-        ll = try
-            set_free_values!(work, x)
-            update_linked!(work)
-            _stratified_fit_loglikelihood!(buffers, tr, work, geometry)
-        catch
-            NaN
-        end
-        isfinite(ll) ? ll : float(penalty)
-    end
+    objective_factory = () ->
+        _stratified_fit_objective(tr, ss, tipcl, model, strat, geometry, penalty, fixnode, fixlikes)
     ancprobs_fn = calc_ancprobs ?
         (fitted -> _stratified_ancestral_probs(tr, ss, tipcl, fitted, strat, geometry;
                                               fixnode = fixnode,
                                               fixlikes = fixlikes)) :
         nothing
-    return _fit_model(objective, ancprobs_fn, model, ntips(tr);
-                      algorithms = algorithms, maxeval = maxeval,
-                      ftol_rel = ftol_rel, xtol_rel = xtol_rel,
-                      nstarts = nstarts, rng = rng, global_maxeval = global_maxeval,
-                      boundary_start = true)
+    return _fit_model_from_factory(objective_factory, ancprobs_fn, model, ntips(tr);
+                                   algorithms = algorithms, maxeval = maxeval,
+                                   ftol_rel = ftol_rel, xtol_rel = xtol_rel,
+                                   nstarts = nstarts, rng = rng, global_maxeval = global_maxeval,
+                                   boundary_start = true)
 end
 
 function _plusj_boundary_start(objective, model::Model)
@@ -189,9 +178,46 @@ function _plusj_boundary_start(objective, model::Model)
     return started, length(grid)
 end
 
-function _fit_model(objective, ancprobs_fn, model::Model, ntip::Int;
-                    algorithms, maxeval, ftol_rel, xtol_rel, nstarts, rng, global_maxeval,
-                    boundary_start = false)
+# Run all local algorithms from one start. The objective and mutable model are
+# owned by the caller; a parallel caller supplies a fresh pair for every start.
+function _fit_start(objective, work::Model, start, nfree::Int, lo, hi;
+                   algorithms, maxeval, ftol_rel, xtol_rel)
+    best_ll = -Inf
+    best_x = Float64[]
+    best_alg = :none
+    best_ret = :FAILURE
+    best_nfev = 0
+
+    for alg in algorithms
+        opt = NLopt.Opt(alg, nfree)
+        NLopt.lower_bounds!(opt, copy(lo))
+        NLopt.upper_bounds!(opt, copy(hi))
+        NLopt.maxeval!(opt, maxeval)
+        NLopt.ftol_rel!(opt, float(ftol_rel))
+        xtol_rel > 0 && NLopt.xtol_rel!(opt, float(xtol_rel))
+        NLopt.max_objective!(opt, (x, grad) -> objective(x, work))
+
+        fmax, xmax, ret = NLopt.optimize(opt, start)
+        nfev = NLopt.numevals(opt)
+        if isfinite(fmax) && fmax > best_ll
+            best_ll = fmax
+            best_x = copy(xmax)
+            best_alg = alg
+            best_ret = ret
+            best_nfev = nfev
+        end
+    end
+    return (loglik = best_ll, x = best_x, algorithm = best_alg,
+            ret = best_ret, nfevals = best_nfev)
+end
+
+# Shared serial/parallel driver. `objective_factory` must allocate every mutable
+# likelihood buffer needed by its returned objective. Serial fitting calls it
+# once and reuses that workspace, matching the original implementation. Parallel
+# fitting calls it inside each start's task, so no mutable buffer crosses threads.
+function _fit_model_from_factory(objective_factory, ancprobs_fn, model::Model, ntip::Int;
+                                 algorithms, maxeval, ftol_rel, xtol_rel, nstarts, rng,
+                                 global_maxeval, boundary_start = false, parallel = false)
     nfree = count(p -> p.kind == "free", model.params)
     nfree > 0 || throw(ArgumentError("model $(model_name(model)) has no free parameters"))
     isempty(algorithms) && throw(ArgumentError("algorithms must not be empty"))
@@ -201,7 +227,15 @@ function _fit_model(objective, ancprobs_fn, model::Model, ntip::Int;
 
     lo = lower_bounds(model)
     hi = upper_bounds(model)
-    work = deepcopy(model)      # the objective mutates it; keep the caller's model intact
+
+    # A multi-start parallel run with no global phase needs no caller-side
+    # objective at all: every task constructs its own private workspace below.
+    objective = nothing
+    work = nothing
+    if !parallel || nstarts == 1 || global_maxeval > 0
+        objective = objective_factory()
+        work = deepcopy(model)  # the objective mutates it; keep the caller's model intact
+    end
 
     best_ll = -Inf
     best_x = Float64[]
@@ -215,6 +249,10 @@ function _fit_model(objective, ancprobs_fn, model::Model, ntip::Int;
         start_model, boundary_evals = _plusj_boundary_start(objective, model)
     end
     starts = _start_values(start_model, nstarts, rng)
+    start_evals = 0
+    if nstarts == 1 && global_maxeval == 0
+        starts[1], start_evals = screen_start(objective, start_model)
+    end
     if global_maxeval > 0
         all(isfinite, lo) && all(isfinite, hi) && all(lo .< hi) ||
             throw(ArgumentError("global search requires finite, distinct parameter bounds"))
@@ -231,25 +269,37 @@ function _fit_model(objective, ancprobs_fn, model::Model, ntip::Int;
         end
     end
 
-    for start in starts
-        for alg in algorithms
-            opt = NLopt.Opt(alg, nfree)
-            NLopt.lower_bounds!(opt, lo)
-            NLopt.upper_bounds!(opt, hi)
-            NLopt.maxeval!(opt, maxeval)
-            NLopt.ftol_rel!(opt, float(ftol_rel))
-            xtol_rel > 0 && NLopt.xtol_rel!(opt, float(xtol_rel))
-            NLopt.max_objective!(opt, (x, grad) -> objective(x, work))
-
-            fmax, xmax, ret = NLopt.optimize(opt, start)
-            nfev = NLopt.numevals(opt)
-
-            if isfinite(fmax) && fmax > best_ll
-                best_ll = fmax
-                best_x = copy(xmax)
-                best_alg = alg
-                best_ret = ret
-                best_nfev = nfev
+    if parallel && nstarts > 1
+        results = Vector{NamedTuple}(undef, length(starts))
+        Threads.@threads :static for i in eachindex(starts)
+            local_objective = objective_factory()
+            local_work = deepcopy(model)
+            results[i] = _fit_start(local_objective, local_work, starts[i], nfree, lo, hi;
+                                    algorithms = algorithms, maxeval = maxeval,
+                                    ftol_rel = ftol_rel, xtol_rel = xtol_rel)
+        end
+        # Reduce in start order, using the same strict comparison as serial
+        # fitting. This also makes ties independent of thread scheduling.
+        for result in results
+            if isfinite(result.loglik) && result.loglik > best_ll
+                best_ll = result.loglik
+                best_x = result.x
+                best_alg = result.algorithm
+                best_ret = result.ret
+                best_nfev = result.nfevals
+            end
+        end
+    else
+        for start in starts
+            result = _fit_start(objective, work, start, nfree, lo, hi;
+                                algorithms = algorithms, maxeval = maxeval,
+                                ftol_rel = ftol_rel, xtol_rel = xtol_rel)
+            if isfinite(result.loglik) && result.loglik > best_ll
+                best_ll = result.loglik
+                best_x = result.x
+                best_alg = result.algorithm
+                best_ret = result.ret
+                best_nfev = result.nfevals
             end
         end
     end
@@ -263,10 +313,15 @@ function _fit_model(objective, ancprobs_fn, model::Model, ntip::Int;
     return BGBFit(fitted, best_ll, ntip;
                   converged = best_ret in _CONVERGED_CODES,
                   algorithm = best_alg,
-                  nfevals = best_nfev + boundary_evals,
+                  nfevals = best_nfev + boundary_evals + start_evals,
                   message = String(best_ret),
                   ancprobs = anc)
 end
+
+# Backwards-compatible internal entry point used by objective-only tests and
+# callers. It owns one objective workspace for the whole serial fit.
+_fit_model(objective, ancprobs_fn, model::Model, ntip::Int; kwargs...) =
+    _fit_model_from_factory(() -> objective, ancprobs_fn, model, ntip; kwargs...)
 
 function fit_model(tr::BGTree, ss::StateSpace, tips::TipRanges, model::Model,
                    strat::Stratification; use_ambiguities::Bool = false, kwargs...)
@@ -294,6 +349,32 @@ Convenience form with the model defaulting to DEC.
 fit_model(tr::BGTree, ss::StateSpace, tips::TipRanges;
           model::Model = Model(:DEC), kwargs...) =
     fit_model(tr, ss, tips, model; kwargs...)
+
+# Construct a complete private objective workspace. Parallel fitting invokes
+# this factory in each start's task; serial fitting invokes it once and reuses
+# the returned closure across all evaluations.
+function _nonstratified_fit_objective(tr::BGTree, ss::StateSpace, tipcl,
+                                      model::Model, penalty::Real)
+    buffers = _fit_workspace(tr, ss, model, tipcl)
+    weights = _fit_splits(ss, model)
+    return (x, work) -> _loglik_at(x, tr, ss, work, penalty, buffers, weights)
+end
+
+function _stratified_fit_objective(tr::BGTree, ss::StateSpace, tipcl, model::Model,
+                                   strat::Stratification, geometry, penalty::Real,
+                                   fixnode, fixlikes)
+    buffers = _stratified_fit_workspace(tr, ss, tipcl, model, strat, geometry, fixnode, fixlikes)
+    return (x, work) -> begin
+        ll = try
+            set_free_values!(work, x)
+            update_linked!(work)
+            _stratified_fit_loglikelihood!(buffers, tr, work, geometry)
+        catch
+            NaN
+        end
+        isfinite(ll) ? ll : float(penalty)
+    end
+end
 
 # The log-likelihood at one parameter vector.  `work` is reused across calls so
 # the optimiser does not allocate a new model every evaluation.

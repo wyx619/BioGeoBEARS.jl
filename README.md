@@ -14,6 +14,7 @@ The implementation is based on BioGeoBEARS 1.1.4 for R.
 - Time-stratified dispersal and geographic constraints, including fossil tips.
 - Biogeographic stochastic mapping, source-area sampling, and event summaries.
 - Parallel batch stochastic mapping with shared preparation.
+- Parallel multi-start maximum-likelihood fitting.
 - Multi-tree fitting and ancestral-probability summaries.
 - Forward simulation of node states on a fixed tree.
 - Optional global search followed by local optimization.

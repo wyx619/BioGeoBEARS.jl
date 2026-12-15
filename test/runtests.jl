@@ -17,6 +17,8 @@ maxabs(a, b) = maximum(abs.(a .- b))
 
 @testset "BioGeoBEARS.jl" begin
     include("workflow.jl")
+    include("inference/starts.jl")
+    include("inference/parallel_fit.jl")
     include("simulate/parallel.jl")
     include("fossil_boundaries.jl")
     @testset "M0 package skeleton" begin
@@ -36,6 +38,8 @@ maxabs(a, b) = maximum(abs.(a .- b))
             "likelihood/stratified.jl",
             "likelihood/detection.jl",
             "inference/optimize.jl",
+            "inference/parallel_fit.jl",
+            "inference/starts.jl",
             "inference/results.jl",
             "inference/model_selection.jl",
             "io/newick.jl",

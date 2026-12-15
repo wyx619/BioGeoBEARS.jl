@@ -17,6 +17,28 @@ end
     w = cladogenesis_weights(ss, model)
     ap = ancestral_probs(tr, ss, tc, q, w)
 
+    # Dense transitions are templates, not eagerly materialised matrices. Each
+    # map receives a private cache with the same lazy numerical path as run_bsm.
+    dense_template = BioGeoBEARS._LocalTransitions(q, false)
+    dense_a = BioGeoBEARS._local_transitions(dense_template)
+    dense_b = BioGeoBEARS._local_transitions(dense_template)
+    @test dense_a isa BioGeoBEARS._TransitionCache
+    @test dense_a !== dense_b
+    @test dense_a.q === q && dense_b.q === q
+    @test isempty(dense_a.matrices) && isempty(dense_b.matrices)
+    @test BioGeoBEARS._transition_row(dense_a, 1.0, 1) ==
+          BioGeoBEARS._transition_row(dense_b, 1.0, 1)
+    @test dense_a.matrices !== dense_b.matrices
+    dense_workspace = BioGeoBEARS._ThreadLocalTransitions(dense_template)
+    @test all(isnothing, dense_workspace.slots)
+    @test BioGeoBEARS._local_transitions(dense_workspace) ===
+          BioGeoBEARS._local_transitions(dense_workspace)
+    Threads.@threads :static for _ in 1:Threads.nthreads()
+        BioGeoBEARS._local_transitions(dense_workspace)
+    end
+    dense_slots = filter(!isnothing, dense_workspace.slots)
+    @test allunique(objectid.(dense_slots))
+
     # Both convenience and explicit Q/W entry points, including the RNG state
     # after the final map and the serial single-map fast path.
     # Non-stratified run_bsm always returns its RNG.
@@ -63,6 +85,31 @@ end
     ss5 = StateSpace(tips5.areanames; max_range_size = 3)
     tc5 = tip_condlikes(tr, tips5; max_range_size = 3)
     q5 = sparse(qmatrix(ss5, model))
+
+    # Sparse maps retain the serial uniformization action instead of expanding
+    # it into dense rows, while all mutable workspaces remain map-local.
+    sparse_template = BioGeoBEARS._LocalTransitions(q5, true)
+    sparse_a = BioGeoBEARS._local_transitions(sparse_template)
+    sparse_b = BioGeoBEARS._local_transitions(sparse_template)
+    @test sparse_a isa BioGeoBEARS._Uniformization
+    @test sparse_a !== sparse_b
+    @test sparse_a.q === q5 && sparse_b.q === q5
+    @test sparse_a.shifted !== sparse_b.shifted
+    @test sparse_a.term !== sparse_b.term
+    @test sparse_a.next !== sparse_b.next
+    @test sparse_a.basis !== sparse_b.basis
+    @test BioGeoBEARS._transition_row(sparse_a, 1.0, 1) ==
+          BioGeoBEARS._transition_row(sparse_b, 1.0, 1)
+    sparse_workspace = BioGeoBEARS._ThreadLocalTransitions(sparse_template)
+    @test all(isnothing, sparse_workspace.slots)
+    @test BioGeoBEARS._local_transitions(sparse_workspace) ===
+          BioGeoBEARS._local_transitions(sparse_workspace)
+    Threads.@threads :static for _ in 1:Threads.nthreads()
+        BioGeoBEARS._local_transitions(sparse_workspace)
+    end
+    sparse_slots = filter(!isnothing, sparse_workspace.slots)
+    @test allunique(objectid.(sparse_slots))
+
     w5 = cladogenesis_weights(ss5, model)
     ap5 = ancestral_probs(tr, ss5, tc5, q5, w5)
     sparse_serial, sparse_serial_rng = run_bsm(tr, ss5, q5, w5, ap5.downpass, ap5;
