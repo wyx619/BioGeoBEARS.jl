@@ -22,17 +22,14 @@ display(summary_table(fits; sort_by = :AIC))
 
 需要并行多起点拟合时，可调用 `fit_model_parallel`。它使用与 `fit_model(...; nstarts = n)` 相同的 RNG 序列和结果归约顺序，使用多线程启动 Julia 即可启用。单起点非 `+J` 拟合可能先评估少量筛选起点，这些次数计入 `fit.nfevals`。
 
-默认优化器行为保持不变。以下可选关键字可减少似然评估次数或改善困难拟合：
+有限且严格为正的自由参数边界始终使用归一化对数坐标；零、负数或无界坐标仍使用线性坐标。单起点非 `+J` 和 DEC+J 拟合会自动筛选起点；DIVALIKE+J 与 BAYAREALIKE+J 使用边界 `j` 网格。以下可选关键字可进一步减少似然评估次数或改善困难拟合：
 
 * `warm_start = previous_fit`（或自由参数向量）将上一次拟合值作为第一个起点。超出当前 bounds 的值会被截断；额外起点仍按原方式随机生成。
-* `optimize_log = true` 对有限且严格为正的自由参数边界使用对数坐标，并将有限坐标归一化到单位方盒。零、负数或无界坐标仍使用线性坐标。似然计算和返回的参数值不变。
-* `screen_starts = true` 筛选所有起点，包括 `+J` 和多起点拟合。`+J` 筛选会在完整 `j` 边界上对数等距评估九个值，不再只依赖很小的默认值。
 * `early_stop_tolerance = t` 当某个后续起点的筛选对数似然比当前最佳完成拟合低超过 `t` 时，停止继续拟合。它同时启用起点筛选。此选项即使通过 `fit_model_parallel` 调用也顺序执行，以保证串行与并行结果完全一致；如果初始似然很差仍可能到达好局部最优，应使用较宽容的阈值。
 
 ~~~julia
 refined = fit_model(tree, states, tips, model;
-                    warm_start = previous_fit, optimize_log = true,
-                    screen_starts = true, nstarts = 4,
+                    warm_start = previous_fit, nstarts = 4,
                     early_stop_tolerance = 2.0)
 ~~~
 

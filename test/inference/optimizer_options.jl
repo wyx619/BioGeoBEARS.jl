@@ -18,8 +18,7 @@ using BioGeoBEARS, Test, Random
         end
         fit = BioGeoBEARS._fit_model(objective, nothing, m, 10;
             algorithms = (:LN_BOBYQA,), maxeval = 100, ftol_rel = 1e-12,
-            xtol_rel = 0.0, nstarts = 1, rng = Xoshiro(1), global_maxeval = 0,
-            optimize_log = true)
+            xtol_rel = 0.0, nstarts = 1, rng = Xoshiro(1), global_maxeval = 0)
         @test fit.loglik ≈ 0.0 atol = 1e-12
         @test fit.model["d"] ≈ 0.1 rtol = 1e-4
         @test fit.model["e"] ≈ 0.0 atol = 1e-8
@@ -30,8 +29,7 @@ using BioGeoBEARS, Test, Random
         set_param!(narrow, "d"; lower = 1e-8, upper = 1e-2, init = 1e-6, est = 1e-6)
         fit = BioGeoBEARS._fit_model((x, _) -> -abs2(x[1] - 1e-4), nothing, narrow, 10;
             algorithms = (:LN_BOBYQA,), maxeval = 100, ftol_rel = 1e-12,
-            xtol_rel = 0.0, nstarts = 1, rng = Xoshiro(3), global_maxeval = 0,
-            optimize_log = true)
+            xtol_rel = 0.0, nstarts = 1, rng = Xoshiro(3), global_maxeval = 0)
         @test fit.model["d"] ≈ 1e-4 rtol = 1e-6
     end
 
@@ -45,7 +43,7 @@ using BioGeoBEARS, Test, Random
             algorithms = (:LN_BOBYQA,), maxeval = 1, ftol_rel = 1e-10,
             xtol_rel = 0.0, nstarts = 1, rng = Xoshiro(2), global_maxeval = 0,
             warm_start = [0.2])
-        @test seen[1] == [0.2]
+        @test seen[1] ≈ [0.2]
         @test fit.model["d"] ≈ 0.2 atol = 1e-12
         @test fit.nfevals == 1
 
@@ -55,13 +53,13 @@ using BioGeoBEARS, Test, Random
             algorithms = (:LN_BOBYQA,), maxeval = 1, ftol_rel = 1e-10,
             xtol_rel = 0.0, nstarts = 1, rng = Xoshiro(2), global_maxeval = 0,
             warm_start = previous)
-        @test seen[1] == [0.01]
+        @test seen[1] ≈ [0.01]
 
         fit = BioGeoBEARS._fit_model(objective, nothing, m, 10;
             algorithms = (:LN_BOBYQA,), maxeval = 1, ftol_rel = 1e-10,
             xtol_rel = 0.0, nstarts = 1, rng = Xoshiro(2), global_maxeval = 0,
             warm_start = [-10.0])
-        @test seen[end] == [0.001]
+        @test seen[end] ≈ [0.001]
         @test_throws ArgumentError BioGeoBEARS._fit_model(objective, nothing, m, 10;
             algorithms = (:LN_BOBYQA,), maxeval = 1, ftol_rel = 1e-10,
             xtol_rel = 0.0, nstarts = 1, rng = Xoshiro(2), global_maxeval = 0,

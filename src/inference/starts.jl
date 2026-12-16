@@ -10,8 +10,8 @@ Choose a starting vector for a two-parameter, non-`+J` `DEC`, `DIVALIKE`, or
 `BAYAREALIKE` fit by comparing the model's own initial values with two nearby,
 bound-respecting alternatives: tenfold lower `d`, and tenfold higher `d` and
 `e`. This public helper deliberately retains its original three-candidate
-behavior; the optimiser's opt-in `screen_starts` keyword also screens `+J`
-parameters and every multi-start point.
+behavior; the optimiser also uses internal screening for single-start DEC+J
+fits and whenever early stopping requires screened start likelihoods.
 
 The alternatives span the narrow-valley/extinction trade-off which makes the
 usual `d = e = 0.01` start slow for `BAYAREALIKE`. Screening uses the same

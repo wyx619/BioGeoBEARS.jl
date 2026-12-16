@@ -22,17 +22,14 @@ Compare fits on the same tree, observations, state space and geographic constrai
 
 For independent multi-start fits, `fit_model_parallel` runs starts concurrently with the same RNG sequence and reduction order as `fit_model(...; nstarts = n)`. Start Julia with multiple threads to enable it. Single-start non-`+J` fits may evaluate a few screened starting values; these are included in `fit.nfevals`.
 
-The default optimizer behavior is unchanged. These opt-in keywords can reduce the number of likelihood evaluations or improve difficult fits:
+Finite, strictly positive free-parameter bounds are always optimized in normalized log coordinates; zero, negative, or unbounded coordinates remain linear. Single-start non-`+J` and DEC+J fits screen starting values automatically; DIVALIKE+J and BAYAREALIKE+J use boundary `j` grids. These opt-in keywords can further reduce the number of likelihood evaluations or improve difficult fits:
 
 * `warm_start = previous_fit` (or a free-parameter vector) reuses a previous fit's values as the first start. Values are clamped to the current model bounds; extra starts are still drawn as usual.
-* `optimize_log = true` optimizes finite, strictly positive free-parameter bounds in log coordinates and normalizes finite coordinates to a unit box. Zero, negative, or unbounded coordinates stay linear. The likelihood and returned parameter values are unchanged.
-* `screen_starts = true` screens every start, including `+J` and multi-start fits. The `+J` screen probes nine log-spaced values across the full `j` bounds instead of relying only on its small default.
 * `early_stop_tolerance = t` stops before a later start whose screened log-likelihood is more than `t` below the best completed fit. It also enables screening. This opt-in runs sequentially even through `fit_model_parallel`, so serial and parallel results remain identical; use a generous tolerance if poor initial likelihoods can still lead to good local optima.
 
 ~~~julia
 refined = fit_model(tree, states, tips, model;
-                    warm_start = previous_fit, optimize_log = true,
-                    screen_starts = true, nstarts = 4,
+                    warm_start = previous_fit, nstarts = 4,
                     early_stop_tolerance = 2.0)
 ~~~
 
