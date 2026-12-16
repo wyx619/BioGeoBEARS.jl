@@ -164,11 +164,70 @@ end
 Sum the weights of events descending from each state.
 """
 function row_sums(w::CladogenesisWeights, nstates::Integer)
-    out = zeros(Float64, nstates)
-    for (k, a) in enumerate(w.ancestor)
+    return _row_sums!(zeros(Float64, nstates), w)
+end
+
+function _row_sums!(out::AbstractVector{Float64}, w::CladogenesisWeights)
+    fill!(out, 0.0)
+    @inbounds for (k, a) in enumerate(w.ancestor)
         out[a] += w.weight[k]
     end
     return out
+end
+
+# Likelihood workspaces evaluate the same event table many times.  Group the
+# events by ancestor into contiguous arrays, preserving their original order
+# within each ancestor so the floating-point accumulation order is unchanged.
+mutable struct _EventGroups
+    weights::Union{Nothing,CladogenesisWeights}
+    starts::Vector{Int}
+    order::Vector{Int}
+    cursor::Vector{Int}
+    left::Vector{Int}
+    right::Vector{Int}
+    weight::Vector{Float64}
+end
+
+_EventGroups(nstates::Integer) =
+    _EventGroups(nothing, ones(Int, nstates + 1), Int[], zeros(Int, nstates),
+                 Int[], Int[], Float64[])
+
+function _event_groups!(groups::_EventGroups, w::CladogenesisWeights, nstates::Integer)
+    same_layout = groups.weights === w && length(groups.starts) == nstates + 1
+    if same_layout
+        # Split templates mutate weights in place while keeping the event
+        # topology fixed.  Only the contiguous grouped weight view needs an
+        # update in that common case.
+        @inbounds for (pos, k) in enumerate(groups.order)
+            groups.weight[pos] = w.weight[k]
+        end
+        return groups
+    end
+    starts = groups.starts
+    fill!(starts, 0)
+    starts[1] = 1
+    @inbounds for a in w.ancestor
+        starts[a + 1] += 1
+    end
+    @inbounds for a in 1:nstates
+        starts[a + 1] += starts[a]
+    end
+    resize!(groups.order, length(w))
+    resize!(groups.left, length(w))
+    resize!(groups.right, length(w))
+    resize!(groups.weight, length(w))
+    cursor = groups.cursor
+    copyto!(cursor, view(starts, 1:nstates))
+    @inbounds for (k, a) in enumerate(w.ancestor)
+        pos = cursor[a]
+        cursor[a] += 1
+        groups.order[pos] = k
+        groups.left[pos] = w.left[k]
+        groups.right[pos] = w.right[k]
+        groups.weight[pos] = w.weight[k]
+    end
+    groups.weights = w
+    return groups
 end
 
 const _CLADO_MIN_PRECISION = 1e-30

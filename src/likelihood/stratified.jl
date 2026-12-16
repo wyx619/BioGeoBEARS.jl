@@ -330,14 +330,15 @@ function _stratified_fit_workspace(tr, ss, tipcl, model, strat, geometry, fixnod
         mult = isempty(strat.dispersal_multipliers) ? nothing : strat.dispersal_multipliers[i]
         n = length(keep)
         width = maximum(p -> p.sub === nothing ? 1 : nnodes(p.sub), pieces; init = 1)
-        orders = [p.sub === nothing ? Int[] : _fit_order(p.sub) for p in pieces]
+        topologies = [p.sub === nothing ? nothing : _fit_topology(p.sub) for p in pieces]
         fixed = [p.sub === nothing ? nothing : _piece_fixes(p, keep, fixes) for p in pieces]
         rates = _fit_rates(sub_ss, model, mult)
         q0 = _fit_qmatrix!(rates, sub_ss, model, mult)
         transitions = n >= _SPARSE_LIKELIHOOD_MIN_STATES ? _sparse_transitions(q0) : nothing
         (; mult, rates, transitions, weights = _fit_splits(sub_ss, model, mult),
-           orders, fixed, messages = zeros(n, width), totals = zeros(width),
-           left = zeros(n), right = zeros(n), node = zeros(n))
+           topologies, fixed, messages = zeros(n, width), totals = zeros(width),
+           left = zeros(n), right = zeros(n), node = zeros(n), row_sums = zeros(n),
+           groups = _EventGroups(n))
     end
     return (; layers, cond, carried = zeros(ns, nn))
 end
@@ -357,7 +358,7 @@ function _stratified_fit_loglikelihood!(buffers, tr, model, geometry)
             _TransitionCache(q)
         end
         w = _fit_weights!(layer.weights, ss, model, layer.mult)
-        rs = row_sums(w, length(keep))
+        rs = _row_sums!(layer.row_sums, w)
         for (idx, p) in enumerate(geometry.pieces[i])
             if p.sub === nothing
                 t = _subbranch_length(tr, p, geometry.node_times, geometry.b[i])
@@ -367,7 +368,8 @@ function _stratified_fit_loglikelihood!(buffers, tr, model, geometry)
                 for (k, u) in enumerate(p.tip_orig)
                     layer.messages[:, k] .= view(carried, keep, u)
                 end
-                _prune_messages!(layer, p.sub, ss, w, rs, transitions, layer.orders[idx],
+                groups = _event_groups!(layer.groups, w, length(keep))
+                _prune_messages!(layer, p.sub, ss, w, rs, transitions, layer.topologies[idx], groups,
                                  layer.fixed[idx], (cond, p.internal_orig, keep))
                 i == length(layers) && continue
                 _apply_transition!(layer.left, transitions, p.length,

@@ -61,6 +61,7 @@ const _SPARSE_LIKELIHOOD_MIN_STATES = 16
 _likelihood_workspace(tr, ns) =
     ns < _SPARSE_LIKELIHOOD_MIN_STATES ? _downpass_workspace(tr, ns) : nothing
 _downpass_transitions(q, ::Nothing) = _sparse_transitions(q)
+_downpass_transitions(q, action::_Uniformization) = _reuse_sparse_transitions!(action, q)
 
 # Fitting only needs normalized messages and one scalar per internal node.
 # Store each message contiguously and reuse the daughter vectors across nodes.
@@ -70,26 +71,67 @@ function _fit_workspace(tr, ss, model, tipcl)
         throw(ArgumentError("tip_condlikes is $(size(tipcl)), expected ($(ntips(tr)), $ns)"))
     messages = Matrix{Float64}(undef, ns, nnodes(tr))
     messages[:, 1:ntips(tr)] .= transpose(tipcl)
-    internals = _fit_order(tr)
+    topology = _fit_topology(tr)
     rates = _fit_rates(ss, model)
-    return (; messages, internals, rates, totals = zeros(nnodes(tr)), left = zeros(ns),
-            right = zeros(ns), node = zeros(ns), transitions = _likelihood_workspace(tr, ns))
+    transitions = if ns < _SPARSE_LIKELIHOOD_MIN_STATES
+        _likelihood_workspace(tr, ns)
+    else
+        _sparse_transitions(_fit_qmatrix!(rates, ss, model))
+    end
+    return (; messages, internals = topology.ancestors, topology, rates,
+            totals = zeros(nnodes(tr)), left = zeros(ns), right = zeros(ns),
+            node = zeros(ns), row_sums = zeros(ns), groups = _EventGroups(ns),
+            transitions)
 end
 
 _fit_order(tr) = push!(filter(n -> is_internal(tr, n), pruning_order(tr)), root_node(tr))
 
-function _prune_messages!(buffers, tr, ss, w, rs, transitions, internals, fixes = nothing,
+# Everything the pruning loop reads from the tree is parameter-independent.
+# Cache it beside the reusable message buffers instead of walking accessors for
+# every objective evaluation.
+struct _FitTopology
+    ancestors::Vector{Int}
+    left::Vector{Int}
+    right::Vector{Int}
+    left_length::Vector{Float64}
+    right_length::Vector{Float64}
+    hook::BitVector
+end
+
+function _fit_topology(tr::BGTree)
+    ancestors = _fit_order(tr)
+    n = length(ancestors)
+    left = Vector{Int}(undef, n)
+    right = Vector{Int}(undef, n)
+    left_length = Vector{Float64}(undef, n)
+    right_length = Vector{Float64}(undef, n)
+    hook = BitVector(undef, n)
+    @inbounds for (i, anc) in enumerate(ancestors)
+        l, r = left_child(tr, anc), right_child(tr, anc)
+        left[i], right[i] = l, r
+        left_length[i] = branch_length(tr, l)
+        right_length[i] = branch_length(tr, r)
+        hook[i] = left_length[i] < 1e-6 || right_length[i] < 1e-6
+    end
+    return _FitTopology(ancestors, left, right, left_length, right_length, hook)
+end
+
+function _prune_messages!(buffers, tr, ss, w, rs, transitions,
+                          topology::_FitTopology, groups::_EventGroups,
+                          fixes = nothing,
                           record = nothing)
     (; messages, totals, left, right, node) = buffers
-    for anc in internals
-        l, r = left_child(tr, anc), right_child(tr, anc)
-        tl, tright = branch_length(tr, l), branch_length(tr, r)
-        _apply_transition!(left, transitions, tl, view(messages, :, l))
-        _apply_transition!(right, transitions, tright, view(messages, :, r))
-        if tl < 1e-6 || tright < 1e-6
+    ancestors, left_children, right_children = topology.ancestors, topology.left, topology.right
+    left_lengths, right_lengths, hooks = topology.left_length, topology.right_length, topology.hook
+    @inbounds for i in eachindex(ancestors)
+        anc = ancestors[i]
+        l, r = left_children[i], right_children[i]
+        _apply_transition!(left, transitions, left_lengths[i], view(messages, :, l))
+        _apply_transition!(right, transitions, right_lengths[i], view(messages, :, r))
+        if hooks[i]
             @. node = left * right
         else
-            _combine_split!(node, left, right, w, rs, ss.include_null_range)
+            _combine_split_grouped!(node, left, right, w, rs, ss.include_null_range, groups)
         end
         if fixes !== nothing
             index = findfirst(==(anc), fixes[1])
@@ -107,8 +149,9 @@ function _prune_messages!(buffers, tr, ss, w, rs, transitions, internals, fixes 
 end
 
 function _fit_loglikelihood!(buffers, tr, ss, w, transitions)
-    rs = row_sums(w, nstates(ss))
-    _prune_messages!(buffers, tr, ss, w, rs, transitions, buffers.internals)
+    rs = _row_sums!(buffers.row_sums, w)
+    groups = _event_groups!(buffers.groups, w, nstates(ss))
+    _prune_messages!(buffers, tr, ss, w, rs, transitions, buffers.topology, groups)
     # Preserve the summation order of the full downpass.
     ll = 0.0
     for n in (ntips(tr) + 1):nnodes(tr)
@@ -282,6 +325,25 @@ function _combine_split!(node, Ll, Lr, w, rs, include_null)
             continue
         end
         rs[a] > 0 && (node[a] /= rs[a])
+    end
+    return node
+end
+
+function _combine_split_grouped!(node, Ll, Lr, w, rs, include_null, groups::_EventGroups)
+    left, right, weight = groups.left, groups.right, groups.weight
+    starts = groups.starts
+    @inbounds for a in eachindex(node)
+        total = 0.0
+        for pos in starts[a]:(starts[a + 1] - 1)
+            total += Ll[left[pos]] * Lr[right[pos]] * weight[pos]
+        end
+        if include_null && a == 1
+            node[a] = 0.0             # the null range never speciates
+        elseif rs[a] > 0
+            node[a] = total / rs[a]
+        else
+            node[a] = total
+        end
     end
     return node
 end

@@ -165,6 +165,67 @@ end
     end
 end
 
+@testset "Cached fit topology and grouped cladogenesis" begin
+    B = BioGeoBEARS
+    tr = read_tree("((A:0,B:0.1):0.6,(C:0.1,D:1e-7):0.2);")
+    ss = StateSpace(string.(1:4))
+    tc = zeros(4, nstates(ss))
+    tc[1, 2] = tc[2, 3] = tc[3, 5] = tc[4, 9] = 1.0
+    model = Model(:DIVALIKEJ)
+    buffers = B._fit_workspace(tr, ss, model, tc)
+    topology = buffers.topology
+    @test topology.ancestors == buffers.internals
+    for (i, anc) in enumerate(topology.ancestors)
+        l, r = left_child(tr, anc), right_child(tr, anc)
+        @test (topology.left[i], topology.right[i]) == (l, r)
+        @test (topology.left_length[i], topology.right_length[i]) ==
+              (branch_length(tr, l), branch_length(tr, r))
+        @test topology.hook[i] ==
+              (branch_length(tr, l) < 1e-6 || branch_length(tr, r) < 1e-6)
+    end
+
+    # Interleaved ancestors make this sensitive to grouping order.  Stable
+    # grouping must retain the original per-ancestor addition order exactly.
+    w = CladogenesisWeights([2, 4, 2, 4, 2, 1], [1, 2, 3, 4, 5, 1],
+                            [2, 3, 4, 5, 1, 1], [0.2, 0.3, 0.5, 0.7, 0.11, 1.0])
+    groups = B._EventGroups(nstates(ss))
+    B._event_groups!(groups, w, nstates(ss))
+    Ll = collect(0.1:0.1:1.6)
+    Lr = reverse(Ll)
+    for include_null in (false, true)
+        rs = row_sums(w, nstates(ss))
+        expected = B._combine_split(Ll, Lr, w, rs, include_null)
+        got = B._combine_split_grouped!(similar(Ll), Ll, Lr, w, rs,
+                                        include_null, groups)
+        @test got == expected
+    end
+    w.weight .*= 2.0
+    @test B._event_groups!(groups, w, nstates(ss)) === groups
+    rs = row_sums(w, nstates(ss))
+    @test B._combine_split_grouped!(similar(Ll), Ll, Lr, w, rs, true, groups) ==
+          B._combine_split(Ll, Lr, w, rs, true)
+end
+
+@testset "Sparse fit transitions reuse the shifted generator" begin
+    B = BioGeoBEARS
+    tr = read_tree("((A:0.2,B:1.3):0.7,(C:2.1,D:0.4):1.1);")
+    ss = StateSpace(string.(1:5))
+    tc = zeros(ntips(tr), nstates(ss))
+    tc[1, 2] = tc[2, 3] = tc[3, 5] = tc[4, 9] = 1.0
+    model = Model(:DEC)
+    buffers = B._fit_workspace(tr, ss, model, tc)
+    @test buffers.transitions isa B._Uniformization
+    for d in (0.01, 0.2, 0.01)
+        model["d"] = d
+        update_linked!(model)
+        q = B._fit_qmatrix!(buffers.rates, ss, model)
+        transitions = B._downpass_transitions(q, buffers.transitions)
+        @test transitions === buffers.transitions
+        @test B._fit_loglikelihood!(buffers, tr, ss, cladogenesis_weights(ss, model),
+                                    transitions) == loglikelihood(tr, ss, model, tc)
+    end
+end
+
 @testset "Linked weights and sparse stratified fits" begin
     tr = read_tree("((A:1,B:1):1,C:2);")
     ss = StateSpace(string.(1:5))
