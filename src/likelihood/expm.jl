@@ -183,7 +183,12 @@ _transition_row(cache::_TransitionCache, t::Float64, state::Integer) = cache(t)[
 
 # A likelihood-only pass needs exp(tQ)v once per branch. Uniformization
 # evaluates this action with sparse products and nonnegative terms, avoiding
-# a dense matrix exponential when the number of states is large.
+# a dense matrix exponential when the number of states is large. Benchmarks on
+# the 64-state, 441-nonzero generator show sparse actions remain faster than a
+# cold dense Padé exponential through x = rate*t = 256; larger x use the dense
+# cache. The 512-term guard covers the measured Poisson tail at the cutoff.
+const _UNIFORMIZATION_MAX_X = 256.0
+const _UNIFORMIZATION_MAX_TERMS = 512
 mutable struct _Uniformization
     q::SparseMatrixCSC{Float64,Int}
     shifted::SparseMatrixCSC{Float64,Int}
@@ -193,7 +198,11 @@ mutable struct _Uniformization
     next::Vector{Float64}
     basis::Vector{Float64}
     fallback::Union{Nothing,_TransitionCache{SparseMatrixCSC{Float64,Int}}}
+    rows::Dict{Tuple{Float64,Int},Vector{Float64}}
+    row_capacity::Int
 end
+
+_transition_row_capacity(n) = min(1 << 20, (4 << 20) ÷ max(1, n * sizeof(Float64)))
 
 function _sparse_transitions(q::SparseMatrixCSC{Float64,Int})
     # The largest exit rate bounds all entries of a generator. Include small
@@ -204,7 +213,9 @@ function _sparse_transitions(q::SparseMatrixCSC{Float64,Int})
     rate > 0 && (nonzeros(shifted) ./= rate)
     n = size(q, 1)
     return _Uniformization(q, shifted, nothing, rate,
-                           zeros(n), zeros(n), zeros(n), nothing)
+                           zeros(n), zeros(n), zeros(n), nothing,
+                           Dict{Tuple{Float64,Int},Vector{Float64}}(),
+                           _transition_row_capacity(n))
 end
 
 function _reuse_sparse_transitions!(action::_Uniformization,
@@ -225,6 +236,10 @@ function _reuse_sparse_transitions!(action::_Uniformization,
     action.q = q
     action.rate = rate
     action.shiftedT = nothing
+    # Both caches belong to the previous Q. In particular, a dense fallback
+    # populated for a long branch must not survive a parameter update.
+    action.fallback = nothing
+    empty!(action.rows)
     return action
 end
 
@@ -255,9 +270,16 @@ function _apply_transition_transpose!(dest, action::_Uniformization, t, v)
 end
 
 function _transition_row(action::_Uniformization, t::Float64, state::Integer)
+    key = (t, Int(state))
+    cached = get(action.rows, key, nothing)
+    cached !== nothing && return copy(cached)
     fill!(action.basis, 0.0)
     action.basis[state] = 1.0
-    return _apply_transition_transpose(action, t, action.basis)
+    row = _apply_transition_transpose(action, t, action.basis)
+    if length(action.rows) < action.row_capacity
+        action.rows[key] = copy(row)
+    end
+    return row
 end
 
 function _uniformization_action!(result, shifted, action::_Uniformization, t, v, transpose_action::Bool)
@@ -265,14 +287,14 @@ function _uniformization_action!(result, shifted, action::_Uniformization, t, v,
     x = action.rate * t
     # Large Poisson means need many terms. Signed inputs can cancel and
     # invalidate the componentwise convergence check.
-    if !(0 <= x <= 32) || any(<(0), v)
+    if !(0 <= x <= _UNIFORMIZATION_MAX_X) || any(<(0), v)
         return transpose_action ? _dense_fallback_transpose!(result, action, t, v) :
                                   _dense_fallback!(result, action, t, v)
     end
     copyto!(result, v)
     term, next = action.term, action.next
     copyto!(term, v)
-    for k in 1:256
+    for k in 1:_UNIFORMIZATION_MAX_TERMS
         mul!(next, shifted, term)
         factor = x / k
         converged = k > x
@@ -305,13 +327,23 @@ end
 
 Return `exp(t·Q) · v`.
 """
-apply_transition(Q::AbstractMatrix, t::Real, v::AbstractVector) =
-    transition_matrix(Q, t) * v
+function apply_transition(Q::AbstractMatrix, t::Real, v::AbstractVector)
+    if Q isa SparseMatrixCSC{Float64,Int} &&
+       size(Q, 1) >= _SPARSE_LIKELIHOOD_MIN_STATES
+        return _apply_transition(_sparse_transitions(Q), Float64(t), v)
+    end
+    return transition_matrix(Q, t) * v
+end
 
 """
     apply_transition_transpose(Q, t, v) -> Vector{Float64}
 
 Return `exp(t·Q)' · v`.
 """
-apply_transition_transpose(Q::AbstractMatrix, t::Real, v::AbstractVector) =
-    transition_matrix(Q, t)' * v
+function apply_transition_transpose(Q::AbstractMatrix, t::Real, v::AbstractVector)
+    if Q isa SparseMatrixCSC{Float64,Int} &&
+       size(Q, 1) >= _SPARSE_LIKELIHOOD_MIN_STATES
+        return _apply_transition_transpose(_sparse_transitions(Q), Float64(t), v)
+    end
+    return transition_matrix(Q, t)' * v
+end

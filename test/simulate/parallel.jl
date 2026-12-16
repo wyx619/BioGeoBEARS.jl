@@ -98,6 +98,8 @@ end
     @test sparse_a.term !== sparse_b.term
     @test sparse_a.next !== sparse_b.next
     @test sparse_a.basis !== sparse_b.basis
+    @test isempty(sparse_a.rows) && isempty(sparse_b.rows)
+    @test sparse_a.rows !== sparse_b.rows
     @test BioGeoBEARS._transition_row(sparse_a, 1.0, 1) ==
           BioGeoBEARS._transition_row(sparse_b, 1.0, 1)
     sparse_workspace = BioGeoBEARS._ThreadLocalTransitions(sparse_template)
@@ -118,4 +120,12 @@ end
         ap5.downpass, ap5; seedval = 500, n_maps = 4)
     @test all(((a, b),) -> _same_map(a, b), zip(sparse_parallel, sparse_serial))
     @test sparse_parallel_rng == sparse_serial_rng
+
+    # Large dense inputs must retain the dense cache rather than attempting
+    # to construct a sparse uniformization action.
+    dense5_serial, _ = run_bsm(tr, ss5, Matrix(q5), w5, ap5.downpass, ap5;
+                               seedval = 501, n_maps = 2)
+    dense5_parallel, _ = run_bsm_parallel(tr, ss5, Matrix(q5), w5, ap5.downpass, ap5;
+                                          seedval = 501, n_maps = 2)
+    @test all(((a, b),) -> _same_map(a, b), zip(dense5_parallel, dense5_serial))
 end

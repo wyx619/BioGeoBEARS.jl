@@ -60,7 +60,10 @@ end
 const _SPARSE_LIKELIHOOD_MIN_STATES = 16
 _likelihood_workspace(tr, ns) =
     ns < _SPARSE_LIKELIHOOD_MIN_STATES ? _downpass_workspace(tr, ns) : nothing
-_downpass_transitions(q, ::Nothing) = _sparse_transitions(q)
+_likelihood_workspace(tr, ns, q) = q isa SparseMatrixCSC{Float64,Int} ?
+    _likelihood_workspace(tr, ns) : _downpass_workspace(tr, ns)
+_downpass_transitions(q::SparseMatrixCSC{Float64,Int}, ::Nothing) = _sparse_transitions(q)
+_downpass_transitions(q::AbstractMatrix, ::Nothing) = _TransitionCache(q)
 _downpass_transitions(q, action::_Uniformization) = _reuse_sparse_transitions!(action, q)
 
 # Fitting only needs normalized messages and one scalar per internal node.
@@ -74,8 +77,10 @@ function _fit_workspace(tr, ss, model, tipcl)
     topology = _fit_topology(tr)
     rates = _fit_rates(ss, model)
     transitions = if ns < _SPARSE_LIKELIHOOD_MIN_STATES
-        _likelihood_workspace(tr, ns)
+        _downpass_workspace(tr, ns)
     else
+        # Keep the shifted sparse matrix and its scratch vectors across
+        # objective evaluations; only Q's numerical values change.
         _sparse_transitions(_fit_qmatrix!(rates, ss, model))
     end
     return (; messages, internals = topology.ancestors, topology, rates,
@@ -184,7 +189,7 @@ Keyword arguments:
 """
 function downpass(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                   q::AbstractMatrix, w::CladogenesisWeights; kwargs...)
-    transitions = _downpass_transitions(q, _downpass_workspace(tr, LinearAlgebra.checksquare(q)))
+    transitions = _downpass_transitions(q, _likelihood_workspace(tr, LinearAlgebra.checksquare(q), q))
     return _downpass(tr, ss, tipcl, w, transitions; kwargs...)
 end
 

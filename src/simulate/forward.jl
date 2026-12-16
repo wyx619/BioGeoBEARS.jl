@@ -32,6 +32,13 @@ function simulate_biogeog_history(tr::BGTree, ss::StateSpace, q::AbstractMatrix,
     states = zeros(Int, nnodes(tr))
     left = zeros(Int, nnodes(tr)); right = zeros(Int, nnodes(tr))
     states[root_node(tr)] = root_state
+    lengths = (branch_length(tr, n) for n in pruning_order(tr))
+    transitions = if q isa SparseMatrixCSC{Float64,Int} &&
+                     ns >= _SPARSE_LIKELIHOOD_MIN_STATES
+        _sparse_transitions(q)
+    else
+        _TransitionCache(q; batch_lengths = lengths)
+    end
     for n in Iterators.reverse(_ape_pruning_nodes(tr))
         events = findall(==(states[n]), w.ancestor)
         isempty(events) && throw(ArgumentError("no cladogenesis events for state $(states[n])"))
@@ -39,8 +46,8 @@ function simulate_biogeog_history(tr::BGTree, ss::StateSpace, q::AbstractMatrix,
         left[n] = w.left[k]; right[n] = w.right[k]
         for (child, start) in ((left_child(tr, n), left[n]), (right_child(tr, n), right[n]))
             start in nonnull || throw(ArgumentError("cladogenesis produced a null or invalid state"))
-            p = transition_matrix(q, branch_length(tr, child))
-            states[child] = nonnull[_forward_draw(rng, max.(0.0, p[start, nonnull]))]
+            p = _transition_row(transitions, branch_length(tr, child), start)
+            states[child] = nonnull[_forward_draw(rng, max.(0.0, p[nonnull]))]
         end
     end
     return (node_states = states, left_corner = left, right_corner = right)

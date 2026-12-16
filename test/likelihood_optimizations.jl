@@ -1,4 +1,4 @@
-using BioGeoBEARS, LinearAlgebra, SparseArrays, Test
+using BioGeoBEARS, LinearAlgebra, SparseArrays, Test, Random
 
 @testset "Stratified fits reuse only parameter-independent inputs" begin
     B = BioGeoBEARS
@@ -165,6 +165,108 @@ end
     end
 end
 
+@testset "Adaptive public transition actions" begin
+    ss = StateSpace(string.(1:5); max_range_size = 3)
+    m = Model(:DECJ)
+    m["d"], m["e"], m["j"] = 0.03, 0.02, 0.1
+    q = qmatrix(ss, m)
+    qd = Matrix(q)
+    v = [sin(i) + 1.01 for i in 1:nstates(ss)]
+    rate = maximum(abs, nonzeros(q))
+    for t in (0.0, 1e-10, 0.7, 32 / rate, 40 / rate, 256 / rate, 300 / rate)
+        @test apply_transition(q, t, v) ≈ exp(t * qd) * v rtol = 2e-13
+        @test apply_transition_transpose(q, t, v) ≈ exp(t * qd)' * v rtol = 2e-13
+        @test apply_transition(q, t, -v) ≈ exp(t * qd) * (-v) rtol = 2e-13
+        @test eltype(apply_transition(q, t, v)) == Float64
+    end
+end
+
+@testset "Sparse transition reuse invalidates derived caches" begin
+    B = BioGeoBEARS
+    ss = StateSpace(string.(1:5); max_range_size = 3)
+    m1 = Model(:DEC); m1["d"], m1["e"] = 0.01, 0.02
+    q1 = qmatrix(ss, m1)
+    action = B._sparse_transitions(q1)
+    v = [cos(i) + 1.01 for i in 1:nstates(ss)]
+
+    # Branches beyond the uniformization cutoff populate the dense fallback.
+    # It must be discarded when Q changes, even if the new Q has the same
+    # sparsity pattern.
+    t1 = 300 / action.rate
+    @test B._apply_transition(action, t1, v) ≈ exp(t1 * Matrix(q1)) * v rtol = 2e-13
+    @test action.fallback !== nothing
+    row = B._transition_row(action, 0.5, 2)
+    expected_row = copy(row)
+    row[1] = -1.0
+    @test B._transition_row(action, 0.5, 2) == expected_row
+    @test !isempty(action.rows)
+
+    m2 = Model(:DEC); m2["d"], m2["e"] = 0.2, 0.03
+    q2 = qmatrix(ss, m2)
+    @test B._reuse_sparse_transitions!(action, q2) === action
+    @test action.fallback === nothing
+    @test isempty(action.rows)
+    t2 = 300 / action.rate
+    @test B._apply_transition(action, t2, v) ≈ exp(t2 * Matrix(q2)) * v rtol = 2e-13
+
+    # A pattern change (range switching) and a zero row without a stored
+    # diagonal both exercise the sparse-structure rebuild path.
+    m3 = Model(:DEC); m3["d"], m3["e"] = 0.04, 0.01
+    set_param!(m3, "a"; kind = "free", est = 0.02)
+    q3 = qmatrix(ss, m3)
+    B._reuse_sparse_transitions!(action, q3)
+    @test B._apply_transition(action, 0.8, v) ≈ exp(0.8 * Matrix(q3)) * v rtol = 2e-13
+
+    n = nstates(ss)
+    diagonal = -ones(n); diagonal[end] = 0.0
+    keep = diagonal .!= 0.0
+    q4 = sparse(vcat(findall(keep), 1:(n - 1)),
+                vcat(findall(keep), 2:n),
+                vcat(diagonal[keep], ones(n - 1)), n, n)
+    B._reuse_sparse_transitions!(action, q4)
+    @test B._apply_transition(action, 0.001, v) ≈ exp(0.001 * Matrix(q4)) * v rtol = 2e-13
+end
+
+@testset "Large sparse downpass, fit reuse, and endpoint simulation" begin
+    B = BioGeoBEARS
+    tr = read_tree("((A:0.2,B:1.3):0.7,(C:2.1,D:0.4):1.1);")
+    ss = StateSpace(string.(1:5); max_range_size = 3)
+    tc = zeros(ntips(tr), nstates(ss))
+    tc[1, 2] = tc[2, 3] = tc[3, 4] = tc[4, 5] = 1.0
+    m = Model(:DECJ)
+    m["d"], m["e"], m["j"] = 0.03, 0.02, 0.1
+    q = qmatrix(ss, m)
+    w = cladogenesis_weights(ss, m)
+    sparse_dp = downpass(tr, ss, tc, q, w)
+    dense_dp = downpass(tr, ss, tc, Matrix(q), w)
+    @test sparse_dp.loglik ≈ dense_dp.loglik atol = 1e-12
+    @test sparse_dp.node_relprobs ≈ dense_dp.node_relprobs atol = 1e-12
+    @test sparse_dp.branch_bottom ≈ dense_dp.branch_bottom atol = 1e-12
+
+    buffers = B._fit_workspace(tr, ss, m, tc)
+    @test buffers.transitions isa B._Uniformization
+    for (d, e) in ((0.04, 0.01), (0.0, 0.0), (1e-14, 0.02), (0.03, 0.02))
+        m["d"], m["e"] = d, e
+        update_linked!(m)
+        q = B._fit_qmatrix!(buffers.rates, ss, m)
+        transitions = B._downpass_transitions(q, buffers.transitions)
+        @test transitions === buffers.transitions
+        w = cladogenesis_weights(ss, m)
+        got = B._fit_loglikelihood!(buffers, tr, ss, w, transitions)
+        ref = downpass(tr, ss, tc, Matrix(q), w).loglik
+        @test got ≈ ref atol = 1e-12
+    end
+
+    m["d"], m["e"] = 0.03, 0.02
+    q = qmatrix(ss, m)
+    w = cladogenesis_weights(ss, m)
+    sparse_sim = simulate_biogeog_history(tr, ss, q, w, 2; rng = Xoshiro(91))
+    dense_sim = simulate_biogeog_history(tr, ss, Matrix(q), w, 2; rng = Xoshiro(91))
+    @test sparse_sim.node_states == dense_sim.node_states
+    @test sparse_sim.left_corner == dense_sim.left_corner
+    @test sparse_sim.right_corner == dense_sim.right_corner
+end
+
 @testset "Cached fit topology and grouped cladogenesis" begin
     B = BioGeoBEARS
     tr = read_tree("((A:0,B:0.1):0.6,(C:0.1,D:1e-7):0.2);")
@@ -184,7 +286,7 @@ end
               (branch_length(tr, l) < 1e-6 || branch_length(tr, r) < 1e-6)
     end
 
-    # Interleaved ancestors make this sensitive to grouping order.  Stable
+    # Interleaved ancestors make this sensitive to grouping order. Stable
     # grouping must retain the original per-ancestor addition order exactly.
     w = CladogenesisWeights([2, 4, 2, 4, 2, 1], [1, 2, 3, 4, 5, 1],
                             [2, 3, 4, 5, 1, 1], [0.2, 0.3, 0.5, 0.7, 0.11, 1.0])

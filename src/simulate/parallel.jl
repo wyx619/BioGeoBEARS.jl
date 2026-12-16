@@ -94,9 +94,10 @@ function run_bsm_parallel(tr::BGTree, ss::StateSpace, q::AbstractMatrix,
     n_maps == 1 && return run_bsm(tr, ss, q, w, dp, ap; seedval, n_maps, kwargs...)
 
     # Match _downpass_transitions' choice without populating its serial
-    # workspace: dense matrices below the threshold, sparse actions above it.
-    transitions = _ThreadLocalTransitions(
-        _LocalTransitions(q, nstates(ss) >= _SPARSE_LIKELIHOOD_MIN_STATES))
+    # workspace: sparse actions for large sparse matrices, dense caches otherwise.
+    sparse = q isa SparseMatrixCSC{Float64,Int} &&
+             nstates(ss) >= _SPARSE_LIKELIHOOD_MIN_STATES
+    transitions = _ThreadLocalTransitions(_LocalTransitions(q, sparse))
     root_probs = ap.branch_top[root_node(tr), :]
     maps = Vector{BSMResult}(undef, n_maps)
 
