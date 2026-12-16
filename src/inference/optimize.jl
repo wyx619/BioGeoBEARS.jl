@@ -82,6 +82,17 @@ Keyword arguments:
 * `ftol_rel`, `xtol_rel` — relative stopping tolerances (default `1e-10`, `0`)
 * `nstarts` — number of starting points (default 1)
 * `rng` — RNG for the extra starting points
+* `warm_start` — a `BGBFit` or free-parameter vector used as the first start
+  (default `nothing`); values are clamped to the current bounds
+* `optimize_log` — optimize finite, strictly positive free-parameter bounds in
+  log coordinates, leaving other coordinates linear (default `false`)
+* `screen_starts` — screen every start, including `+J` and multi-start fits,
+  using bound-respecting geometric probes (default `false`; the original
+  single-start non-`+J` screen still runs)
+* `early_stop_tolerance` — stop before a later start whose screened log-
+  likelihood is more than this far below the best completed fit (default
+  `Inf`, disabled); a finite value also enables start screening. Early stopping
+  runs serially even through `fit_model_parallel` to keep results deterministic.
 * DIVALIKE+J and BAYAREALIKE+J single-start fits first scan a small logarithmic
   `j` grid at the lower `d/e` bounds, then start the local optimiser from the
   best point; `nfevals` includes those grid evaluations.
@@ -102,6 +113,10 @@ function fit_model(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                    xtol_rel::Real = 0.0,
                    nstarts::Integer = 1,
                    rng::AbstractRNG = Random.default_rng(),
+                   warm_start::Union{Nothing,BGBFit,AbstractVector{<:Real}} = nothing,
+                   optimize_log::Bool = false,
+                   screen_starts::Bool = false,
+                   early_stop_tolerance::Real = Inf,
                    calc_ancprobs::Bool = false,
                    penalty::Real = -1e50)
     objective_factory = () -> _nonstratified_fit_objective(tr, ss, tipcl, model, penalty)
@@ -112,6 +127,9 @@ function fit_model(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                                    algorithms = algorithms, maxeval = maxeval,
                                    ftol_rel = ftol_rel, xtol_rel = xtol_rel,
                                    nstarts = nstarts, rng = rng, global_maxeval = global_maxeval,
+                                   warm_start = warm_start, optimize_log = optimize_log,
+                                   screen_starts = screen_starts,
+                                   early_stop_tolerance = early_stop_tolerance,
                                    boundary_start = true)
 end
 
@@ -134,6 +152,10 @@ function fit_model(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                    xtol_rel::Real = 0.0,
                    nstarts::Integer = 1,
                    rng::AbstractRNG = Random.default_rng(),
+                   warm_start::Union{Nothing,BGBFit,AbstractVector{<:Real}} = nothing,
+                   optimize_log::Bool = false,
+                   screen_starts::Bool = false,
+                   early_stop_tolerance::Real = Inf,
                    calc_ancprobs::Bool = false,
                    penalty::Real = -1e50,
                    fixnode = nothing, fixlikes = nothing)
@@ -149,6 +171,9 @@ function fit_model(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                                    algorithms = algorithms, maxeval = maxeval,
                                    ftol_rel = ftol_rel, xtol_rel = xtol_rel,
                                    nstarts = nstarts, rng = rng, global_maxeval = global_maxeval,
+                                   warm_start = warm_start, optimize_log = optimize_log,
+                                   screen_starts = screen_starts,
+                                   early_stop_tolerance = early_stop_tolerance,
                                    boundary_start = true)
 end
 
@@ -217,22 +242,32 @@ end
 # fitting calls it inside each start's task, so no mutable buffer crosses threads.
 function _fit_model_from_factory(objective_factory, ancprobs_fn, model::Model, ntip::Int;
                                  algorithms, maxeval, ftol_rel, xtol_rel, nstarts, rng,
-                                 global_maxeval, boundary_start = false, parallel = false)
+                                 global_maxeval, boundary_start = false, parallel = false,
+                                  warm_start = nothing, optimize_log = false,
+                                  screen_starts = false, early_stop_tolerance = Inf)
     nfree = count(p -> p.kind == "free", model.params)
     nfree > 0 || throw(ArgumentError("model $(model_name(model)) has no free parameters"))
     isempty(algorithms) && throw(ArgumentError("algorithms must not be empty"))
     nstarts >= 1 || throw(ArgumentError("nstarts must be at least 1"))
     maxeval > 0 || throw(ArgumentError("maxeval must be positive"))
     global_maxeval >= 0 || throw(ArgumentError("global_maxeval must be nonnegative"))
+    isnan(early_stop_tolerance) &&
+        throw(ArgumentError("early_stop_tolerance must be nonnegative or Inf"))
+    early_stop_tolerance < 0 &&
+        throw(ArgumentError("early_stop_tolerance must be nonnegative or Inf"))
+    early_stop = isfinite(early_stop_tolerance)
 
     lo = lower_bounds(model)
     hi = upper_bounds(model)
+    warm = _warm_start_values(warm_start, model, lo, hi)
 
-    # A multi-start parallel run with no global phase needs no caller-side
-    # objective at all: every task constructs its own private workspace below.
+    # Screening happens once, in start order, before local tasks start. This
+    # keeps evaluation counts and selected starts identical in serial/parallel.
+    needs_objective = !parallel || nstarts == 1 || global_maxeval > 0 ||
+                      screen_starts || early_stop
     objective = nothing
     work = nothing
-    if !parallel || nstarts == 1 || global_maxeval > 0
+    if needs_objective
         objective = objective_factory()
         work = deepcopy(model)  # the objective mutates it; keep the caller's model intact
     end
@@ -245,38 +280,82 @@ function _fit_model_from_factory(objective_factory, ancprobs_fn, model::Model, n
 
     start_model = model
     boundary_evals = 0
-    if boundary_start && nstarts == 1 && global_maxeval == 0
+    if boundary_start && warm === nothing && !screen_starts && !early_stop &&
+       nstarts == 1 && global_maxeval == 0
         start_model, boundary_evals = _plusj_boundary_start(objective, model)
     end
-    starts = _start_values(start_model, nstarts, rng)
+    starts = _start_values(start_model, nstarts, rng; first_start = warm)
     start_evals = 0
-    if nstarts == 1 && global_maxeval == 0
-        starts[1], start_evals = screen_start(objective, start_model)
+    start_lls = fill(-Inf, length(starts))
+    if nstarts == 1 && global_maxeval == 0 && !screen_starts && !early_stop
+        if _screen_start_supported(start_model)
+            starts[1], start_evals = _screen_start(objective, start_model, starts[1])
+        end
+    elseif screen_starts || early_stop
+        for i in eachindex(starts)
+            starts[i], start_lls[i], n = _screen_start(objective, start_model, starts[i];
+                                                       with_ll = true)
+            start_evals += n
+        end
     end
+    # Transform only finite, strictly positive coordinates. Mixed-bound models
+    # keep zero/negative/unbounded coordinates linear.
+    log_mask = _log_coordinate_mask(lo, hi)
+    opt_lo, opt_hi = copy(lo), copy(hi)
+    if optimize_log && any(log_mask)
+        opt_lo[log_mask] = log.(lo[log_mask])
+        opt_hi[log_mask] = log.(hi[log_mask])
+    else
+        log_mask .= false
+    end
+    raw_to_opt = x -> _to_optimizer_coordinates(x, log_mask)
+    raw_to_physical = x -> _to_physical_coordinates(x, log_mask)
+    normalize = optimize_log && any(log_mask) && all(isfinite, opt_lo) && all(isfinite, opt_hi)
+    if normalize
+        # Unit-box coordinates prevent a wide log-d interval from overwhelming
+        # a narrow linear parameter (or vice versa) in derivative-free fits.
+        span = opt_hi .- opt_lo
+        base_lo = copy(opt_lo)
+        to_opt = x -> (raw_to_opt(x) .- base_lo) ./ span
+        to_physical = x -> raw_to_physical(base_lo .+ x .* span)
+        opt_lo, opt_hi = zeros(nfree), ones(nfree)
+    else
+        to_opt, to_physical = raw_to_opt, raw_to_physical
+    end
+    opt_starts = [to_opt(start) for start in starts]
+    opt_objective = any(log_mask) ?
+        ((x, work) -> objective(to_physical(x), work)) : objective
+
+    global_evals = 0
     if global_maxeval > 0
         all(isfinite, lo) && all(isfinite, hi) && all(lo .< hi) ||
             throw(ArgumentError("global search requires finite, distinct parameter bounds"))
         opt = NLopt.Opt(:GN_DIRECT_L, nfree)
-        NLopt.lower_bounds!(opt, lo)
-        NLopt.upper_bounds!(opt, hi)
+        NLopt.lower_bounds!(opt, copy(opt_lo))
+        NLopt.upper_bounds!(opt, copy(opt_hi))
         NLopt.maxeval!(opt, global_maxeval)
-        NLopt.max_objective!(opt, (x, grad) -> objective(x, work))
-        fmax, xmax, ret = NLopt.optimize(opt, starts[1])
+        NLopt.max_objective!(opt, (x, grad) -> opt_objective(x, work))
+        fmax, xmax, ret = NLopt.optimize(opt, opt_starts[1])
+        global_evals = NLopt.numevals(opt)
         if isfinite(fmax)
             best_ll, best_x, best_alg, best_ret = fmax, copy(xmax), :GN_DIRECT_L, ret
-            best_nfev = NLopt.numevals(opt)
-            push!(starts, copy(xmax))
+            best_nfev = global_evals
+            push!(opt_starts, copy(xmax))
+            push!(start_lls, fmax)
         end
     end
 
-    if parallel && nstarts > 1
-        results = Vector{NamedTuple}(undef, length(starts))
-        Threads.@threads :static for i in eachindex(starts)
+    if parallel && nstarts > 1 && !early_stop
+        results = Vector{NamedTuple}(undef, length(opt_starts))
+        Threads.@threads :static for i in eachindex(opt_starts)
             local_objective = objective_factory()
             local_work = deepcopy(model)
-            results[i] = _fit_start(local_objective, local_work, starts[i], nfree, lo, hi;
-                                    algorithms = algorithms, maxeval = maxeval,
-                                    ftol_rel = ftol_rel, xtol_rel = xtol_rel)
+            local_opt_objective = any(log_mask) ?
+                ((x, work) -> local_objective(to_physical(x), work)) : local_objective
+            results[i] = _fit_start(local_opt_objective, local_work, opt_starts[i], nfree,
+                                    opt_lo, opt_hi; algorithms = algorithms,
+                                    maxeval = maxeval, ftol_rel = ftol_rel,
+                                    xtol_rel = xtol_rel)
         end
         # Reduce in start order, using the same strict comparison as serial
         # fitting. This also makes ties independent of thread scheduling.
@@ -290,10 +369,16 @@ function _fit_model_from_factory(objective_factory, ancprobs_fn, model::Model, n
             end
         end
     else
-        for start in starts
-            result = _fit_start(objective, work, start, nfree, lo, hi;
-                                algorithms = algorithms, maxeval = maxeval,
-                                ftol_rel = ftol_rel, xtol_rel = xtol_rel)
+        for i in eachindex(opt_starts)
+            # Finite tolerance opts into deterministic sequential early stopping.
+            if early_stop && i > 1 && isfinite(start_lls[i]) &&
+               isfinite(best_ll) && start_lls[i] < best_ll - early_stop_tolerance
+                break
+            end
+            result = _fit_start(opt_objective, work, opt_starts[i], nfree,
+                                opt_lo, opt_hi; algorithms = algorithms,
+                                maxeval = maxeval, ftol_rel = ftol_rel,
+                                xtol_rel = xtol_rel)
             if isfinite(result.loglik) && result.loglik > best_ll
                 best_ll = result.loglik
                 best_x = result.x
@@ -307,6 +392,7 @@ function _fit_model_from_factory(objective_factory, ancprobs_fn, model::Model, n
     best_x == Float64[] &&
         throw(ErrorException("every optimisation run returned a non-finite likelihood"))
 
+    best_x = clamp.(to_physical(best_x), lo, hi)
     fitted = update_linked!(set_free_values!(deepcopy(model), best_x))
     anc = ancprobs_fn === nothing ? nothing : ancprobs_fn(fitted)
 
@@ -396,9 +482,9 @@ end
 # First start is the model's own initial values; the rest are log-uniform draws
 # inside the bounds, which spans the several orders of magnitude that d and e
 # usually cover.
-function _start_values(model::Model, nstarts::Integer, rng::AbstractRNG)
+function _start_values(model::Model, nstarts::Integer, rng::AbstractRNG; first_start = nothing)
     starts = Vector{Vector{Float64}}()
-    push!(starts, init_params(model))
+    push!(starts, first_start === nothing ? init_params(model) : copy(first_start))
     nstarts == 1 && return starts
 
     lo = lower_bounds(model)
@@ -413,4 +499,35 @@ function _start_values(model::Model, nstarts::Integer, rng::AbstractRNG)
         push!(starts, x)
     end
     return starts
+end
+
+function _warm_start_values(warm_start, model::Model, lo, hi)
+    warm_start === nothing && return nothing
+    if warm_start isa BGBFit
+        free_names(warm_start.model) == free_names(model) ||
+            throw(ArgumentError("warm_start fit must have the same free parameters as model"))
+        x = free_values(warm_start.model)
+    else
+        x = warm_start
+    end
+    x isa AbstractVector || throw(ArgumentError("warm_start must be a BGBFit, vector, or nothing"))
+    length(x) == length(lo) || throw(ArgumentError("warm_start has the wrong number of parameters"))
+    all(isfinite, x) || throw(ArgumentError("warm_start must contain only finite values"))
+    return clamp.(collect(Float64, x), lo, hi)
+end
+
+function _log_coordinate_mask(lo, hi)
+    return [isfinite(a) && isfinite(b) && a > 0 && b > a for (a, b) in zip(lo, hi)]
+end
+
+function _to_optimizer_coordinates(x, log_mask)
+    y = collect(Float64, x)
+    y[log_mask] = log.(y[log_mask])
+    return y
+end
+
+function _to_physical_coordinates(x, log_mask)
+    y = collect(Float64, x)
+    y[log_mask] = exp.(y[log_mask])
+    return y
 end

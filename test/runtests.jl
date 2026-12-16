@@ -18,6 +18,7 @@ maxabs(a, b) = maximum(abs.(a .- b))
 @testset "BioGeoBEARS.jl" begin
     include("workflow.jl")
     include("inference/starts.jl")
+    include("inference/optimizer_options.jl")
     include("inference/parallel_fit.jl")
     include("simulate/parallel.jl")
     include("fossil_boundaries.jl")

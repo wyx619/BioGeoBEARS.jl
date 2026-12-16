@@ -70,6 +70,33 @@ end
         test_same_fit(serial, parallel)
     end
 
+    @testset "Log, warm-start, screening, and early-stop options match serial" begin
+        for spec in (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ),
+            stratified in (false, true)
+            model = Model(spec)
+            previous = BGBFit(model, -1.0, ntips(tr))
+            options = (algorithms = (:LN_BOBYQA,), maxeval = 50, nstarts = 2,
+                       warm_start = previous, optimize_log = true,
+                       screen_starts = true, early_stop_tolerance = 0.5)
+            serial = stratified ?
+                fit_model(tr, ss, tips, model, strat; options..., rng = StableRNG(71)) :
+                fit_model(tr, ss, tips, model; options..., rng = StableRNG(71))
+            parallel = stratified ?
+                fit_model_parallel(tr, ss, tips, model, strat; options..., rng = StableRNG(71)) :
+                fit_model_parallel(tr, ss, tips, model; options..., rng = StableRNG(71))
+            test_same_fit(serial, parallel)
+            @test all(lo <= v <= hi for (v, lo, hi) in
+                      zip(free_values(serial.model), lower_bounds(model), upper_bounds(model)))
+        end
+
+        # Log coordinates also apply to DIRECT-L, not just local refinement.
+        options = (algorithms = (:LN_BOBYQA,), maxeval = 30, nstarts = 2,
+                   global_maxeval = 20, rng = StableRNG(72), optimize_log = true)
+        serial = fit_model(tr, ss, tips, Model(:DECJ); options...)
+        parallel = fit_model_parallel(tr, ss, tips, Model(:DECJ); options...)
+        test_same_fit(serial, parallel)
+    end
+
     @testset "Sparse non-stratified workspace matches serial" begin
         sparse_ss = StateSpace(tips.areanames; max_range_size = 4)
         sparse_options = (algorithms = (:LN_BOBYQA,), maxeval = 30, nstarts = 2,

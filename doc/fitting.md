@@ -22,6 +22,20 @@ Compare fits on the same tree, observations, state space and geographic constrai
 
 For independent multi-start fits, `fit_model_parallel` runs starts concurrently with the same RNG sequence and reduction order as `fit_model(...; nstarts = n)`. Start Julia with multiple threads to enable it. Single-start non-`+J` fits may evaluate a few screened starting values; these are included in `fit.nfevals`.
 
+The default optimizer behavior is unchanged. These opt-in keywords can reduce the number of likelihood evaluations or improve difficult fits:
+
+* `warm_start = previous_fit` (or a free-parameter vector) reuses a previous fit's values as the first start. Values are clamped to the current model bounds; extra starts are still drawn as usual.
+* `optimize_log = true` optimizes finite, strictly positive free-parameter bounds in log coordinates and normalizes finite coordinates to a unit box. Zero, negative, or unbounded coordinates stay linear. The likelihood and returned parameter values are unchanged.
+* `screen_starts = true` screens every start, including `+J` and multi-start fits. The `+J` screen probes nine log-spaced values across the full `j` bounds instead of relying only on its small default.
+* `early_stop_tolerance = t` stops before a later start whose screened log-likelihood is more than `t` below the best completed fit. It also enables screening. This opt-in runs sequentially even through `fit_model_parallel`, so serial and parallel results remain identical; use a generous tolerance if poor initial likelihoods can still lead to good local optima.
+
+~~~julia
+refined = fit_model(tree, states, tips, model;
+                    warm_start = previous_fit, optimize_log = true,
+                    screen_starts = true, nstarts = 4,
+                    early_stop_tolerance = 2.0)
+~~~
+
 Inspect `fit.loglik`, `fit.message`, `fit.algorithm` and `params_table(fit)`. A `MAXEVAL_REACHED` message means the evaluation budget was exhausted, even if `fit.converged` is true. Check estimates near bounds and compare fits from additional starting points where needed. `maxeval` is the budget for each local run. `nstarts` controls the number of starts, and a positive `global_maxeval` enables an initial DIRECT-L search.
 
 Use `loglikelihood(tree, states, tips, model)` to evaluate supplied parameter values. For a fitted model, `fit.model` holds the estimated parameters. Request `calc_ancprobs = true` when you need [ancestral reconstruction](reconstruction.md).

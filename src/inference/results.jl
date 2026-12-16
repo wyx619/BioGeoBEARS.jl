@@ -13,8 +13,8 @@ returns for the fields that matter downstream.
 * `ntips` — number of tips, the sample size for AICc
 * `converged` — whether the optimiser reached one of its stopping rules
 * `algorithm` — the NLopt algorithm that produced the optimum
-* `nfevals` / `iterations` — effort spent by that algorithm, including any
-  boundary-grid evaluations used to choose its starting point
+* `nfevals` / `iterations` — effort spent by the winning algorithm, including
+  start-screening and boundary-grid evaluations used to choose its starting point
 * `message` — the optimiser's return code, as a string
 * `ancprobs` — marginal ancestral state probabilities, or `nothing` when the
   fit was run with `calc_ancprobs = false`

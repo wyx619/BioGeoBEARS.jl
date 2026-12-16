@@ -26,7 +26,10 @@ as an additional parallel start.
 
 Every start owns its objective buffers and mutable parameter model. Set
 `JULIA_NUM_THREADS` before starting Julia to control the worker count. With one
-start, or one Julia thread, starts run sequentially.
+start, or one Julia thread, starts run sequentially. `warm_start`,
+`optimize_log`, and `screen_starts` have the same meaning as in `fit_model`.
+A finite `early_stop_tolerance` deliberately uses sequential local refinement
+so that termination and evaluation counts do not depend on thread scheduling.
 """
 function fit_model_parallel(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                             model::Model;
@@ -37,6 +40,10 @@ function fit_model_parallel(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                             xtol_rel::Real = 0.0,
                             nstarts::Integer = 1,
                             rng::AbstractRNG = Random.default_rng(),
+                             warm_start::Union{Nothing,BGBFit,AbstractVector{<:Real}} = nothing,
+                             optimize_log::Bool = false,
+                             screen_starts::Bool = false,
+                             early_stop_tolerance::Real = Inf,
                             calc_ancprobs::Bool = false,
                             penalty::Real = -1e50)
     objective_factory = () -> _nonstratified_fit_objective(tr, ss, tipcl, model, penalty)
@@ -48,7 +55,10 @@ function fit_model_parallel(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                                    ftol_rel = ftol_rel, xtol_rel = xtol_rel,
                                    nstarts = nstarts, rng = rng,
                                    global_maxeval = global_maxeval,
-                                   boundary_start = true, parallel = true)
+                                   boundary_start = true, parallel = true,
+                                    warm_start = warm_start, optimize_log = optimize_log,
+                                    screen_starts = screen_starts,
+                                    early_stop_tolerance = early_stop_tolerance)
 end
 
 """
@@ -68,6 +78,10 @@ function fit_model_parallel(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                             xtol_rel::Real = 0.0,
                             nstarts::Integer = 1,
                             rng::AbstractRNG = Random.default_rng(),
+                             warm_start::Union{Nothing,BGBFit,AbstractVector{<:Real}} = nothing,
+                             optimize_log::Bool = false,
+                             screen_starts::Bool = false,
+                             early_stop_tolerance::Real = Inf,
                             calc_ancprobs::Bool = false,
                             penalty::Real = -1e50,
                             fixnode = nothing, fixlikes = nothing)
@@ -83,7 +97,10 @@ function fit_model_parallel(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                                    ftol_rel = ftol_rel, xtol_rel = xtol_rel,
                                    nstarts = nstarts, rng = rng,
                                    global_maxeval = global_maxeval,
-                                   boundary_start = true, parallel = true)
+                                   boundary_start = true, parallel = true,
+                                    warm_start = warm_start, optimize_log = optimize_log,
+                                    screen_starts = screen_starts,
+                                    early_stop_tolerance = early_stop_tolerance)
 end
 
 function fit_model_parallel(tr::BGTree, ss::StateSpace, tips::TipRanges, model::Model,
