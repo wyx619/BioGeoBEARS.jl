@@ -27,8 +27,8 @@ as an additional parallel start.
 Every start owns its objective buffers and mutable parameter model. Set
 `JULIA_NUM_THREADS` before starting Julia to control the worker count. With one
 start, or one Julia thread, starts run sequentially. `warm_start` has the same
-meaning as in `fit_model`. Positive bounded parameters always use normalized
-log coordinates.
+meaning as in `fit_model`. DEC+J uses normalized log coordinates; other models
+keep linear coordinates.
 A finite `early_stop_tolerance` deliberately uses sequential local refinement
 so that termination and evaluation counts do not depend on thread scheduling.
 """

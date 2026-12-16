@@ -71,10 +71,10 @@ Maximise the log-likelihood over the free parameters of `model`.
 The starting point is `init_params(model)`; with `nstarts > 1` the remaining
 starts are drawn log-uniformly inside the parameter bounds.  For every start
 each algorithm in `algorithms` is run and the best result overall is kept.
-Finite, strictly positive free-parameter bounds are always optimized in
-normalized log coordinates; other coordinates remain linear. Single-start
-non-`+J` fits and single-start DEC+J fits screen starting values automatically.
-DIVALIKE+J and BAYAREALIKE+J use their boundary `j` grids.
+Finite, strictly positive free-parameter bounds are optimized in normalized
+log coordinates for DEC+J; every other model keeps linear coordinates.
+Single-start non-`+J` fits and single-start DEC+J fits screen starting values
+automatically. DIVALIKE+J and BAYAREALIKE+J use their boundary `j` grids.
 
 Keyword arguments:
 
@@ -297,9 +297,10 @@ function _fit_model_from_factory(objective_factory, ancprobs_fn, model::Model, n
             start_evals += n
         end
     end
-    # Transform only finite, strictly positive coordinates. Mixed-bound models
-    # keep zero/negative/unbounded coordinates linear.
-    log_mask = _log_coordinate_mask(lo, hi)
+    # Only DEC+J benefits consistently from log coordinates on the validated
+    # models. Keep the original linear path for every other model.
+    log_mask = model_name(model) == "DEC+J" ? _log_coordinate_mask(lo, hi) :
+                                              fill(false, nfree)
     opt_lo, opt_hi = copy(lo), copy(hi)
     if any(log_mask)
         opt_lo[log_mask] = log.(lo[log_mask])
