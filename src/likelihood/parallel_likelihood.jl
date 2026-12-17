@@ -19,6 +19,21 @@ function _parallel_likelihood_threads(parallel_likelihood)
     return Int(parallel_likelihood)
 end
 
+# Automatic policy for public fitting calls. Large state spaces benefit even
+# for short fits; 64-state fits need enough evaluations to amortize workspace
+# setup. Parallel starts already own the thread pool, so their likelihoods stay
+# serial to avoid oversubscription.
+function _auto_parallel_likelihood_workers(tr::BGTree, ss::StateSpace,
+                                           maxeval::Integer, nstarts::Integer,
+                                           parallel_starts::Bool)
+    threads = Threads.nthreads()
+    (threads > 1 && nnodes(tr) >= _MIN_PARALLEL_LIKELIHOOD_NODES) || return 1
+    (parallel_starts && nstarts > 1) && return 1
+    nstates(ss) >= 256 && return threads
+    (nstates(ss) >= 64 && ntips(tr) >= 1000 && maxeval >= 30) && return threads
+    return 1
+end
+
 function _topology_subset(topology::_FitTopology, indices)
     return _FitTopology(topology.ancestors[indices], topology.left[indices],
                         topology.right[indices], topology.left_length[indices],

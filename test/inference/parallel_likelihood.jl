@@ -101,17 +101,22 @@ end
 end
 
 @testset "Parallel fitting matches serial fits for all six models" begin
+    B = BioGeoBEARS
     tr = parallel_likelihood_tree()
     ss, tc = parallel_likelihood_inputs(tr)
     options = (algorithms = (:LN_BOBYQA,), maxeval = 45, ftol_rel = 1e-11,
-               xtol_rel = 0.0, nstarts = 1)
+               xtol_rel = 0.0, nstarts = 1, global_maxeval = 0)
     for spec in (:DEC, :DECJ, :DIVALIKE, :DIVALIKEJ, :BAYAREALIKE, :BAYAREALIKEJ),
         workers in (1, 2, 4)
         @testset "$spec workers=$workers" begin
             model = Model(spec)
-            serial = fit_model(tr, ss, tc, model; options..., rng = Xoshiro(17))
-            parallel = fit_model(tr, ss, tc, model; options..., rng = Xoshiro(17),
-                                 parallel_likelihood = workers)
+            serial_objective = B._nonstratified_fit_objective(tr, ss, tc, model, -1e50)
+            parallel_objective = B._nonstratified_fit_objective(tr, ss, tc, model, -1e50;
+                                                                parallel_likelihood = workers)
+            serial = B._fit_model(serial_objective, nothing, model, ntips(tr);
+                                  options..., rng = Xoshiro(17))
+            parallel = B._fit_model(parallel_objective, nothing, model, ntips(tr);
+                                    options..., rng = Xoshiro(17))
             @test parallel.loglik == serial.loglik
             @test params_table(parallel.model) == params_table(serial.model)
             @test parallel.nfevals == serial.nfevals
@@ -120,13 +125,13 @@ end
         end
     end
 
-    # The opt-in keyword composes with parallel starts without changing defaults.
-    model = Model(:DEC)
-    serial = fit_model_parallel(tr, ss, tc, model; options..., nstarts = 3, rng = Xoshiro(18))
-    parallel = fit_model_parallel(tr, ss, tc, model; options..., nstarts = 3,
-                                  rng = Xoshiro(18), parallel_likelihood = 4)
-    @test parallel.loglik == serial.loglik
-    @test params_table(parallel.model) == params_table(serial.model)
+    @testset "Automatic worker policy avoids oversubscription" begin
+        large_ss = StateSpace(string.(1:8))
+        expected = Threads.nthreads() > 1 ? Threads.nthreads() : 1
+        @test B._auto_parallel_likelihood_workers(tr, large_ss, 12, 1, false) == expected
+        @test B._auto_parallel_likelihood_workers(tr, large_ss, 50, 2, true) == 1
+        @test B._auto_parallel_likelihood_workers(tr, ss, 50, 1, false) == 1
+    end
 end
 
 @testset "Private sparse and dense-fallback transition workspaces" begin
