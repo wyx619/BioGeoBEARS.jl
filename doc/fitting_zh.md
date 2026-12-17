@@ -22,6 +22,8 @@ display(summary_table(fits; sort_by = :AIC))
 
 需要并行多起点拟合时，可调用 `fit_model_parallel`。它使用与 `fit_model(...; nstarts = n)` 相同的 RNG 序列和结果归约顺序，使用多线程启动 Julia 即可启用。单起点非 `+J` 拟合可能先评估少量筛选起点，这些次数计入 `fit.nfevals`。
 
+对于单次大规模非分层似然，可设置 `parallel_likelihood = true`，将树划分为互不重叠的子树并分配到 Julia 线程池；传入整数可指定子树 worker 数。默认值为 `false`，小树和单 worker 自动使用串行路径。各节点的归一化对数似然按固定节点顺序合并，因此结果与串行路径一致。除非核心数足够，否则应避免“多起点并行 + 多 likelihood worker”嵌套，以免造成 CPU 超额订阅。
+
 DEC+J 对有限且严格为正的自由参数边界使用归一化对数坐标；其他模型保留线性坐标。单起点非 `+J` 和 DEC+J 拟合会自动筛选起点；DIVALIKE+J 与 BAYAREALIKE+J 使用边界 `j` 网格。DIRECT-L 全局搜索在局部优化前使用物理坐标。以下可选关键字可进一步减少似然评估次数或改善困难拟合：
 
 * `warm_start = previous_fit`（或自由参数向量）将上一次拟合值作为第一个起点。超出当前 bounds 的值会被截断；额外起点仍按原方式随机生成。

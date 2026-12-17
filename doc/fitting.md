@@ -22,6 +22,8 @@ Compare fits on the same tree, observations, state space and geographic constrai
 
 For independent multi-start fits, `fit_model_parallel` runs starts concurrently with the same RNG sequence and reduction order as `fit_model(...; nstarts = n)`. Start Julia with multiple threads to enable it. Single-start non-`+J` fits may evaluate a few screened starting values; these are included in `fit.nfevals`.
 
+For one large non-stratified likelihood, `parallel_likelihood = true` partitions the tree into disjoint subtrees and evaluates them on the Julia thread pool. An Integer selects the subtree worker count. The default is `false`; small trees and one worker use the serial path. Log-likelihood normalizers are combined in canonical node order, so results match the serial path. Avoid nesting many parallel starts with multiple likelihood workers unless the machine has enough cores, because this can oversubscribe the CPU.
+
 DEC+J optimizes finite, strictly positive free-parameter bounds in normalized log coordinates; every other model keeps linear coordinates. Single-start non-`+J` and DEC+J fits screen starting values automatically; DIVALIKE+J and BAYAREALIKE+J use boundary `j` grids. DIRECT-L global search runs in physical coordinates before local refinement. These opt-in keywords can further reduce the number of likelihood evaluations or improve difficult fits:
 
 * `warm_start = previous_fit` (or a free-parameter vector) reuses a previous fit's values as the first start. Values are clamped to the current model bounds; extra starts are still drawn as usual.
