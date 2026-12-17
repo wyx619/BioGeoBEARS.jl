@@ -20,6 +20,7 @@ maxabs(a, b) = maximum(abs.(a .- b))
     include("inference/starts.jl")
     include("inference/optimizer_options.jl")
     include("inference/parallel_fit.jl")
+    include("inference/parallel_likelihood.jl")
     include("simulate/parallel.jl")
     include("fossil_boundaries.jl")
     @testset "M0 package skeleton" begin

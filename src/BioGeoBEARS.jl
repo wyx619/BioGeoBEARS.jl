@@ -21,6 +21,7 @@ include("core/fossils.jl")
 # likelihood: the inference core
 include("likelihood/expm.jl")
 include("likelihood/downpass.jl")
+include("likelihood/parallel_likelihood.jl")
 include("likelihood/uppass.jl")
 include("likelihood/stratified.jl")
 include("likelihood/detection.jl")

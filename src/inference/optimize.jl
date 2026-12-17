@@ -99,6 +99,11 @@ Keyword arguments:
 * `penalty` — log-likelihood substituted when the calculation returns a
   non-finite value, so the optimiser can back away from that region (R's
   `on_NaN_error`, default `-1e50`)
+* `parallel_likelihood` — opt-in disjoint-subtree parallelism for one
+  non-stratified likelihood evaluation (default `false`). `true` uses the Julia
+  thread pool; an Integer selects a worker count. Small trees and one worker
+  use the serial path. Results use the same normalizers and node order as the
+  serial downpass. Stratified fitting is unchanged.
 
 The returned [`BGBFit`](@ref) carries a copy of the model with the linked
 parameters already updated, so `fit.model["ysv"]` is consistent with `fit.model["j"]`.
@@ -115,8 +120,11 @@ function fit_model(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                    warm_start::Union{Nothing,BGBFit,AbstractVector{<:Real}} = nothing,
                    early_stop_tolerance::Real = Inf,
                    calc_ancprobs::Bool = false,
-                   penalty::Real = -1e50)
-    objective_factory = () -> _nonstratified_fit_objective(tr, ss, tipcl, model, penalty)
+                   penalty::Real = -1e50,
+                   parallel_likelihood::Union{Bool,Integer} = false)
+    nthreads = _parallel_likelihood_threads(parallel_likelihood)
+    objective_factory = () -> _nonstratified_fit_objective(tr, ss, tipcl, model, penalty;
+                                                          parallel_likelihood = nthreads)
     ancprobs_fn = calc_ancprobs ?
         (fitted -> ancestral_probs(tr, ss, tipcl, qmatrix(ss, fitted),
                                    cladogenesis_weights(ss, fitted))) : nothing
@@ -441,7 +449,11 @@ fit_model(tr::BGTree, ss::StateSpace, tips::TipRanges;
 # this factory in each start's task; serial fitting invokes it once and reuses
 # the returned closure across all evaluations.
 function _nonstratified_fit_objective(tr::BGTree, ss::StateSpace, tipcl,
-                                      model::Model, penalty::Real)
+                                      model::Model, penalty::Real;
+                                      parallel_likelihood::Union{Bool,Integer} = false)
+    nthreads = _parallel_likelihood_threads(parallel_likelihood)
+    nthreads > 1 && return _parallel_nonstratified_fit_objective(
+        tr, ss, tipcl, model, penalty, nthreads)
     buffers = _fit_workspace(tr, ss, model, tipcl)
     weights = _fit_splits(ss, model)
     return (x, work) -> _loglik_at(x, tr, ss, work, penalty, buffers, weights)

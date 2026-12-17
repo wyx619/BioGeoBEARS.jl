@@ -31,6 +31,10 @@ meaning as in `fit_model`. DEC+J uses normalized log coordinates; other models
 keep linear coordinates.
 A finite `early_stop_tolerance` deliberately uses sequential local refinement
 so that termination and evaluation counts do not depend on thread scheduling.
+Non-stratified fits additionally accept `parallel_likelihood = true` (or a
+worker-count Integer) to parallelize each likelihood over disjoint subtrees;
+the default remains serial for each start. This may be nested inside parallel
+starts, and stratified fits retain their existing implementation.
 """
 function fit_model_parallel(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                             model::Model;
@@ -44,8 +48,11 @@ function fit_model_parallel(tr::BGTree, ss::StateSpace, tipcl::AbstractMatrix,
                              warm_start::Union{Nothing,BGBFit,AbstractVector{<:Real}} = nothing,
                              early_stop_tolerance::Real = Inf,
                             calc_ancprobs::Bool = false,
-                            penalty::Real = -1e50)
-    objective_factory = () -> _nonstratified_fit_objective(tr, ss, tipcl, model, penalty)
+                            penalty::Real = -1e50,
+                            parallel_likelihood::Union{Bool,Integer} = false)
+    nthreads = _parallel_likelihood_threads(parallel_likelihood)
+    objective_factory = () -> _nonstratified_fit_objective(tr, ss, tipcl, model, penalty;
+                                                           parallel_likelihood = nthreads)
     ancprobs_fn = calc_ancprobs ?
         (fitted -> ancestral_probs(tr, ss, tipcl, qmatrix(ss, fitted),
                                    cladogenesis_weights(ss, fitted))) : nothing
