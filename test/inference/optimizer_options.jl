@@ -1,16 +1,8 @@
 using BioGeoBEARS, Test, Random
 
 @testset "Optimizer coordinate and start options" begin
-    @testset "Log-coordinate mask and mixed bounds" begin
-        mask = BioGeoBEARS._log_coordinate_mask([1e-6, 0.0, -1.0, Inf, 2.0],
-                                                [2.0, 1.0, 3.0, 4.0, 2.0])
-        @test mask == [true, false, false, false, false]
-        x = BioGeoBEARS._to_optimizer_coordinates([1e-4, 0.0, -1.0, Inf, 2.0], mask)
-        @test x[1] ≈ log(1e-4) && x[2:end] == [0.0, -1.0, Inf, 2.0]
-        @test BioGeoBEARS._to_physical_coordinates(x, mask)[1] ≈ 1e-4
-
-        m = Model(:DECJ)
-        set_param!(m, "j"; kind = "fixed")
+    @testset "Physical coordinates and mixed bounds" begin
+        m = Model(:DEC)
         set_param!(m, "e"; lower = 0.0)
         seen = Vector{Float64}[]
         objective = (x, _) -> begin
@@ -25,9 +17,8 @@ using BioGeoBEARS, Test, Random
         @test fit.model["e"] ≈ 0.0 atol = 1e-8
         @test all(x -> 0 <= x[2] <= 5 - 1e-12 && 1e-12 <= x[1] <= 5 - 1e-12, seen)
 
-        narrow = Model(:DECJ)
+        narrow = Model(:DEC)
         set_param!(narrow, "e"; kind = "fixed")
-        set_param!(narrow, "j"; kind = "fixed")
         set_param!(narrow, "d"; lower = 1e-8, upper = 1e-2, init = 1e-6, est = 1e-6)
         fit = BioGeoBEARS._fit_model((x, _) -> -abs2(x[1] - 1e-4), nothing, narrow, 10;
             algorithms = (:LN_BOBYQA,), maxeval = 100, ftol_rel = 1e-12,

@@ -89,8 +89,7 @@ end
             end
         end
 
-        # Global exploration stays in physical coordinates while local
-        # refinement uses the default normalized log coordinates.
+        # Global exploration and local refinement both use physical coordinates.
         options = (algorithms = (:LN_BOBYQA,), maxeval = 30, nstarts = 2,
                    global_maxeval = 20)
         serial = fit_model(tr, ss, tips, Model(:DECJ); options..., rng = StableRNG(72))

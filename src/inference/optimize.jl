@@ -71,10 +71,9 @@ Maximise the log-likelihood over the free parameters of `model`.
 The starting point is `init_params(model)`; with `nstarts > 1` the remaining
 starts are drawn log-uniformly inside the parameter bounds.  For every start
 each algorithm in `algorithms` is run and the best result overall is kept.
-Finite, strictly positive free-parameter bounds are optimized in normalized
-log coordinates for DEC+J; every other model keeps linear coordinates.
-Single-start non-`+J` fits and single-start DEC+J fits screen starting values
-automatically. DIVALIKE+J and BAYAREALIKE+J use their boundary `j` grids.
+All models keep physical parameter coordinates. Single-start non-`+J` fits
+and single-start DEC+J fits screen starting values automatically. DIVALIKE+J
+and BAYAREALIKE+J use their boundary `j` grids.
 
 Keyword arguments:
 
@@ -304,32 +303,12 @@ function _fit_model_from_factory(objective_factory, ancprobs_fn, model::Model, n
             start_evals += n
         end
     end
-    # Only DEC+J benefits consistently from log coordinates on the validated
-    # models. Keep the original linear path for every other model.
-    log_mask = model_name(model) == "DEC+J" ? _log_coordinate_mask(lo, hi) :
-                                              fill(false, nfree)
+    # All models use the original physical coordinates. The DEC+J log-coordinate
+    # experiment improved small fits but caused severe slow paths at 10 areas.
     opt_lo, opt_hi = copy(lo), copy(hi)
-    if any(log_mask)
-        opt_lo[log_mask] = log.(lo[log_mask])
-        opt_hi[log_mask] = log.(hi[log_mask])
-    end
-    raw_to_opt = x -> _to_optimizer_coordinates(x, log_mask)
-    raw_to_physical = x -> _to_physical_coordinates(x, log_mask)
-    normalize = any(log_mask) && all(isfinite, opt_lo) && all(isfinite, opt_hi)
-    if normalize
-        # Unit-box coordinates prevent a wide log-d interval from overwhelming
-        # a narrow linear parameter (or vice versa) in derivative-free fits.
-        span = opt_hi .- opt_lo
-        base_lo = copy(opt_lo)
-        to_opt = x -> (raw_to_opt(x) .- base_lo) ./ span
-        to_physical = x -> raw_to_physical(base_lo .+ x .* span)
-        opt_lo, opt_hi = zeros(nfree), ones(nfree)
-    else
-        to_opt, to_physical = raw_to_opt, raw_to_physical
-    end
-    opt_starts = [to_opt(start) for start in starts]
-    opt_objective = any(log_mask) ?
-        ((x, work) -> objective(to_physical(x), work)) : objective
+    to_opt, to_physical = identity, identity
+    opt_starts = [collect(start) for start in starts]
+    opt_objective = objective
 
     global_evals = 0
     if global_maxeval > 0
@@ -358,8 +337,7 @@ function _fit_model_from_factory(objective_factory, ancprobs_fn, model::Model, n
         Threads.@threads :static for i in eachindex(opt_starts)
             local_objective = objective_factory()
             local_work = deepcopy(model)
-            local_opt_objective = any(log_mask) ?
-                ((x, work) -> local_objective(to_physical(x), work)) : local_objective
+            local_opt_objective = local_objective
             results[i] = _fit_start(local_opt_objective, local_work, opt_starts[i], nfree,
                                     opt_lo, opt_hi; algorithms = algorithms,
                                     maxeval = maxeval, ftol_rel = ftol_rel,
@@ -526,20 +504,4 @@ function _warm_start_values(warm_start, model::Model, lo, hi)
     length(x) == length(lo) || throw(ArgumentError("warm_start has the wrong number of parameters"))
     all(isfinite, x) || throw(ArgumentError("warm_start must contain only finite values"))
     return clamp.(collect(Float64, x), lo, hi)
-end
-
-function _log_coordinate_mask(lo, hi)
-    return [isfinite(a) && isfinite(b) && a > 0 && b > a for (a, b) in zip(lo, hi)]
-end
-
-function _to_optimizer_coordinates(x, log_mask)
-    y = collect(Float64, x)
-    y[log_mask] = log.(y[log_mask])
-    return y
-end
-
-function _to_physical_coordinates(x, log_mask)
-    y = collect(Float64, x)
-    y[log_mask] = exp.(y[log_mask])
-    return y
 end
