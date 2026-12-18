@@ -27,7 +27,7 @@ display(summary_table(fits; sort_by = :AIC))
 所有模型均保留物理参数坐标。单起点非 `+J` 和 DEC+J 拟合会自动筛选起点；DIVALIKE+J 与 BAYAREALIKE+J 使用边界 `j` 网格。DIRECT-L 全局搜索在局部优化前使用物理坐标。以下可选关键字可进一步减少似然评估次数或改善困难拟合：
 
 * `warm_start = previous_fit`（或自由参数向量）将上一次拟合值作为第一个起点。超出当前 bounds 的值会被截断；额外起点仍按原方式随机生成。
-* `early_stop_tolerance = t` 当某个后续起点的筛选对数似然比当前最佳完成拟合低超过 `t` 时，停止继续拟合。它同时启用起点筛选。此选项即使通过 `fit_model_parallel` 调用也顺序执行，以保证串行与并行结果完全一致；如果初始似然很差仍可能到达好局部最优，应使用较宽容的阈值。
+* `early_stop_tolerance = t` 当某个后续起点的筛选对数似然比当前最佳完成拟合低超过 `t` 时，停止继续拟合。它同时启用起点筛选，并优先优化筛选最好的起点。此选项即使通过 `fit_model_parallel` 调用也顺序执行，以保证串行与并行结果完全一致；如果初始似然很差仍可能到达好局部最优，应使用较宽容的阈值。
 
 ~~~julia
 refined = fit_model(tree, states, tips, model;

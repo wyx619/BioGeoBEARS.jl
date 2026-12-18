@@ -73,7 +73,8 @@ starts are drawn log-uniformly inside the parameter bounds.  For every start
 each algorithm in `algorithms` is run and the best result overall is kept.
 All models keep physical parameter coordinates. Single-start non-`+J` fits
 and single-start DEC+J fits screen starting values automatically. DIVALIKE+J
-and BAYAREALIKE+J use their boundary `j` grids.
+and BAYAREALIKE+J use their boundary `j` grids. Screened multi-start fits sort
+starts by screened likelihood so the best candidate is refined first.
 
 Keyword arguments:
 
@@ -301,6 +302,13 @@ function _fit_model_from_factory(objective_factory, ancprobs_fn, model::Model, n
             starts[i], start_lls[i], n = _screen_start(objective, start_model, starts[i];
                                                        with_ll = true)
             start_evals += n
+        end
+        # Refine the best screened start first. Ties retain start order.
+        if length(starts) > 1
+            order = sortperm(collect(eachindex(starts));
+                             by = i -> (-start_lls[i], i))
+            starts = starts[order]
+            start_lls = start_lls[order]
         end
     end
     # All models use the original physical coordinates. The DEC+J log-coordinate

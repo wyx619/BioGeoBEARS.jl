@@ -91,6 +91,28 @@ using BioGeoBEARS, Test, Random
         @test fit.nfevals == 13
     end
 
+    @testset "Screened starts refine the best candidate first" begin
+        m = Model(:DEC)
+        rng_a = Xoshiro(123)
+        starts = BioGeoBEARS._start_values(m, 3, rng_a)
+        target = starts[2]
+        seen = Vector{Float64}[]
+        objective = (x, _) -> begin
+            push!(seen, copy(x))
+            return -sum(abs2, x .- target)
+        end
+        fit = BioGeoBEARS._fit_model(objective, nothing, m, 10;
+            algorithms = (:LN_BOBYQA,), maxeval = 40, ftol_rel = 1e-10,
+            xtol_rel = 0.0, nstarts = 3, rng = Xoshiro(123), global_maxeval = 0,
+            screen_starts = true, early_stop_tolerance = 1e-6)
+        @test fit.loglik ≈ 0.0 atol = 1e-10
+        # Three candidates per start are screened before the first local call,
+        # and the best screened candidate is refined first.
+        @test seen[10] ≈ target
+        @test fit.model["d"] ≈ target[1] atol = 1e-6
+        @test fit.model["e"] ≈ target[2] atol = 1e-6
+    end
+
     @testset "Early stopping is deterministic and saves evaluations" begin
         m = Model(:DEC)
         target = [0.1, 0.1]
