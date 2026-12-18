@@ -91,10 +91,14 @@
 
 | API | 用途 |
 | --- | --- |
-| `BGBFit`、`fit_model`、`fit_model_parallel` | 串行或并行最大似然拟合，支持起点筛选 |
+| `fit_model` | 最大似然拟合，满足条件的非分层拟合自动并行计算子树 |
+| `fit_model_parallel` | 当 `nstarts > 1` 且 `early_stop_tolerance = Inf` 时可并行优化独立起点 |
+| `BGBFit` | 保存拟合模型、对数似然、评估次数和收敛诊断 |
 | `nparams`、`paramvalue`、`ancprobs`、`fit_summary` | 拟合结果访问 |
 | `fit_multiple_trees`、`summarize_tree_ancestry` | 多树拟合和汇总 |
 | `aic`、`aicc`、`akaike_weights`、`summary_table` | 模型比较 |
+
+线程选择规则及筛选对 `fit.nfevals` 的影响见[模型拟合与比较](fitting_zh.md)。
 
 ## 化石与不完全检出
 

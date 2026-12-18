@@ -6,7 +6,7 @@
 | --- | --- |
 | [入门指南](quickstart_zh.md) | 安装与第一次 DEC 分析 |
 | [树与地理数据](inputs_zh.md) | Newick、Lagrange PHYLIP 和状态顺序 |
-| [模型拟合与比较](fitting_zh.md) | 六种模型、拟合诊断和 AICc |
+| [模型拟合与比较](fitting_zh.md) | 六种模型、线程与起点选择、拟合诊断和 AICc |
 | [时间分层](stratification_zh.md) | 随时间变化的扩散和分布限制 |
 | [祖先分布重建](reconstruction_zh.md) | 节点与枝端的分布区概率 |
 | [生物地理随机映射](stochastic_mapping_zh.md) | 条件历史抽样和事件汇总 |

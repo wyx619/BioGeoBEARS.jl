@@ -66,6 +66,9 @@ _downpass_transitions(q::SparseMatrixCSC{Float64,Int}, ::Nothing) = _sparse_tran
 _downpass_transitions(q::AbstractMatrix, ::Nothing) = _TransitionCache(q)
 _downpass_transitions(q, action::_Uniformization) = _reuse_sparse_transitions!(action, q)
 
+_fit_sparse_transitions(q, ss, rates) =
+    _sparse_transitions(q, rates isa _RateTemplate ? nareas(ss) + 1 : 0)
+
 # Fitting only needs normalized messages and one scalar per internal node.
 # Store each message contiguously and reuse the daughter vectors across nodes.
 function _fit_workspace(tr, ss, model, tipcl)
@@ -81,7 +84,7 @@ function _fit_workspace(tr, ss, model, tipcl)
     else
         # Keep the shifted sparse matrix and its scratch vectors across
         # objective evaluations; only Q's numerical values change.
-        _sparse_transitions(_fit_qmatrix!(rates, ss, model))
+        _fit_sparse_transitions(_fit_qmatrix!(rates, ss, model), ss, rates)
     end
     return (; messages, internals = topology.ancestors, topology, rates,
             totals = zeros(nnodes(tr)), left = zeros(ns), right = zeros(ns),
@@ -131,8 +134,8 @@ function _prune_messages!(buffers, tr, ss, w, rs, transitions,
     @inbounds for i in eachindex(ancestors)
         anc = ancestors[i]
         l, r = left_children[i], right_children[i]
-        _apply_transition!(left, transitions, left_lengths[i], view(messages, :, l))
-        _apply_transition!(right, transitions, right_lengths[i], view(messages, :, r))
+        _apply_daughters!(left, right, transitions, left_lengths[i], right_lengths[i],
+                          view(messages, :, l), view(messages, :, r))
         if hooks[i]
             @. node = left * right
         else
@@ -335,12 +338,13 @@ function _combine_split!(node, Ll, Lr, w, rs, include_null)
 end
 
 function _combine_split_grouped!(node, Ll, Lr, w, rs, include_null, groups::_EventGroups)
-    left, right, weight = groups.left, groups.right, groups.weight
+    daughters, weight = groups.daughters, groups.weight
     starts = groups.starts
     @inbounds for a in eachindex(node)
         total = 0.0
         for pos in starts[a]:(starts[a + 1] - 1)
-            total += Ll[left[pos]] * Lr[right[pos]] * weight[pos]
+            left, right = daughters[pos]
+            total += Ll[left] * Lr[right] * weight[pos]
         end
         if include_null && a == 1
             node[a] = 0.0             # the null range never speciates

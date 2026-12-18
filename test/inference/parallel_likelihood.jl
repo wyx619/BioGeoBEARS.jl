@@ -2,10 +2,10 @@ using BioGeoBEARS, LinearAlgebra, Random, StableRNGs, Test
 
 # A balanced tree large enough to pass the parallel likelihood's small-tree
 # threshold, with hook branches on both sides of the root frontier.
-function parallel_likelihood_tree(; ntip = 64, long_branches = false)
+function parallel_likelihood_tree(; ntip = 64, long_branches = false, root_split = ntip ÷ 2)
     function build(labels, depth)
         length(labels) == 1 && return labels[1]
-        mid = length(labels) ÷ 2
+        mid = depth == 0 ? root_split : length(labels) ÷ 2
         edge_length = long_branches ? 1e6 :
                       (depth == 0 || depth == 3 ? 1e-8 : 0.2 + depth / 10)
         return "($(build(labels[1:mid], depth + 1)):$edge_length," *
@@ -71,6 +71,28 @@ end
                                              parallel_likelihood = true)(
             init_params(model), deepcopy(model))
         @test got == expected
+    end
+end
+
+@testset "Uneven trees share multiple subtrees per worker" begin
+    B = BioGeoBEARS
+    tr = parallel_likelihood_tree(; ntip = 256, root_split = 224)
+    ss, tc = parallel_likelihood_inputs(tr; nareas = 8, include_null_range = true)
+    m = Model(:DECJ)
+    buffers = B._parallel_fit_workspace(tr, ss, tc, m, 4)
+    _, original, _ = B._parallel_frontier(tr, buffers.topology, 4)
+    @test length(buffers.frontier) > 4
+    @test length(buffers.scratch) == length(buffers.jobs) == 4
+    @test maximum(job -> length(job.ancestors), buffers.jobs) <
+          maximum(job -> length(job.ancestors), original)
+    covered = vcat(buffers.remaining.ancestors, (job.ancestors for job in buffers.jobs)...)
+    @test sort(covered) == sort(buffers.topology.ancestors)
+    serial = B._nonstratified_fit_objective(tr, ss, tc, m, -1e50)
+    parallel = B._nonstratified_fit_objective(tr, ss, tc, m, -1e50; parallel_likelihood = 4)
+    for x in ([0.02, 0.01, 0.2], [0.01, 0.03, 0.0], [0.02, 0.01, 0.2])
+        ll = serial(x, deepcopy(m))
+        @test isfinite(ll) && ll > -1e50
+        @test parallel(x, deepcopy(m)) == ll
     end
 end
 
@@ -142,8 +164,8 @@ end
     buffers = B._parallel_fit_workspace(tr, ss, tc, model, 4)
     @test length(buffers.jobs) == 4
     @test all(job -> job.transitions isa B._Uniformization, buffers.scratch)
-    @test all(job -> job.row_sums !== buffers.scratch[1].row_sums ||
-                     job === buffers.scratch[1], buffers.scratch)
+    @test length(unique(objectid.(getproperty.(buffers.scratch, :node)))) == 4
+    @test length(buffers.merge.row_sums) == nstates(ss)
     work = deepcopy(model)
     set_free_values!(work, init_params(model))
     update_linked!(work)

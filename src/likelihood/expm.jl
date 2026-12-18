@@ -192,10 +192,52 @@ _transition_row(cache::_TransitionCache, t::Float64, state::Integer) = cache(t)[
 # matrix is reused across many branches.
 const _UNIFORMIZATION_MAX_X = 256.0
 const _UNIFORMIZATION_MAX_TERMS = 512
-mutable struct _Uniformization
+
+# On a full range space without switching, a row has at most one neighbour
+# per area plus the diagonal. Store those short rows contiguously for repeated
+# products. The width is bounded to keep padding and specialization small.
+struct _UniformizationRows{W}
+    columns::Matrix{Int32}
+    values::Matrix{Float64}
+    counts::Vector{Int}
+    right_term::Vector{Float64}
+    right_next::Vector{Float64}
+end
+
+function _pack_rows!(rows::_UniformizationRows{W}, shifted) where W
+    (; columns, values, counts) = rows
+    n = length(counts)
+    size(shifted) == (n, n) || return nothing
+    fill!(counts, 0)
+    fill!(values, 0.0)
+    # Traverse CSC columns in order so each dot product has the same rounding
+    # as mul!. Unused slots have zero weight and a valid column index.
+    @inbounds for j in axes(shifted, 2), p in nzrange(shifted, j)
+        i = rowvals(shifted)[p]
+        k = counts[i] + 1
+        k > W && return nothing
+        counts[i] = k
+        columns[k, i] = j
+        values[k, i] = nonzeros(shifted)[p]
+    end
+    return rows
+end
+
+function _packed_rows(shifted, width)
+    n = size(shifted, 1)
+    256 <= n <= typemax(Int32) && 1 <= width <= 16 || return nothing
+    # Require at least 80% occupancy to limit work on padded zeros.
+    5 * nnz(shifted) >= 4 * n * width || return nothing
+    rows = _UniformizationRows{width}(ones(Int32, width, n), zeros(width, n),
+                                     zeros(Int, n), zeros(n), zeros(n))
+    return _pack_rows!(rows, shifted)
+end
+
+mutable struct _Uniformization{R}
     q::SparseMatrixCSC{Float64,Int}
     shifted::SparseMatrixCSC{Float64,Int}
     shiftedT::Union{Nothing,SparseMatrixCSC{Float64,Int}}
+    packed::Union{Nothing,R}
     rate::Float64
     term::Vector{Float64}
     next::Vector{Float64}
@@ -206,7 +248,7 @@ end
 
 _transition_row_capacity(n) = min(1 << 20, (4 << 20) ÷ max(1, n * sizeof(Float64)))
 
-function _sparse_transitions(q::SparseMatrixCSC{Float64,Int})
+function _sparse_transitions(q::SparseMatrixCSC{Float64,Int}, width::Int = 0)
     # The largest exit rate bounds all entries of a generator. Include small
     # off-diagonal entries even if the diagonal rounded to zero.
     rate = maximum(abs, nonzeros(q); init = 0.0)
@@ -214,10 +256,10 @@ function _sparse_transitions(q::SparseMatrixCSC{Float64,Int})
     any(<(0), nonzeros(shifted)) && return _TransitionCache(q)
     rate > 0 && (nonzeros(shifted) ./= rate)
     n = size(q, 1)
-    return _Uniformization(q, shifted, nothing, rate,
-                           zeros(n), zeros(n), zeros(n),
-                           Dict{Tuple{Float64,Int},Vector{Float64}}(),
-                           _transition_row_capacity(n))
+    packed = _packed_rows(shifted, width)
+    return _Uniformization{typeof(packed)}(q, shifted, nothing, packed, rate,
+        zeros(n), zeros(n), zeros(n), Dict{Tuple{Float64,Int},Vector{Float64}}(),
+        _transition_row_capacity(n))
 end
 
 function _reuse_sparse_transitions!(action::_Uniformization,
@@ -238,6 +280,9 @@ function _reuse_sparse_transitions!(action::_Uniformization,
     action.q = q
     action.rate = rate
     action.shiftedT = nothing
+    if action.packed !== nothing
+        action.packed = _pack_rows!(action.packed, action.shifted)
+    end
     # Cached transition rows belong to the previous Q.
     empty!(action.rows)
     return action
@@ -248,7 +293,8 @@ function _apply_transition(action::_Uniformization, t::Float64, v::AbstractVecto
 end
 
 function _apply_transition!(result, action::_Uniformization, t, v)
-    return _uniformization_action!(result, action.shifted, action, t, v, false)
+    shifted = action.packed === nothing ? action.shifted : action.packed
+    return _uniformization_action!(result, shifted, action, t, v, false)
 end
 
 function _apply_transition_transpose(action::_Uniformization, t::Float64, v::AbstractVector)
@@ -275,22 +321,101 @@ function _transition_row(action::_Uniformization, t::Float64, state::Integer)
     return row
 end
 
+function _uniformization_term!(next, result, shifted, term, factor)
+    mul!(next, shifted, term)
+    unchanged = true
+    @inbounds for i in eachindex(result)
+        next[i] *= factor
+        updated = result[i] + next[i]
+        unchanged &= updated == result[i]
+        result[i] = updated
+    end
+    return unchanged
+end
+
+function _uniformization_term!(next, result, rows::_UniformizationRows{W}, term, factor) where W
+    (; columns, values) = rows
+    unchanged = true
+    # Scale only after the dot product. Fuse the update and convergence test
+    # with the product without moving the factor into individual summands.
+    @inbounds @simd for i in eachindex(result)
+        s = 0.0
+        for k in 1:W
+            s = muladd(values[k, i], term[columns[k, i]], s)
+        end
+        next[i] = s * factor
+        updated = result[i] + next[i]
+        unchanged &= updated == result[i]
+        result[i] = updated
+    end
+    return unchanged
+end
+
+# Reuse each index and coefficient for both daughters. Branch lengths, Poisson
+# factors and convergence are independent, including when one branch finishes
+# many terms before its sister.
+function _apply_daughters!(left, right, action, tl, tr, vl, vr)
+    if action isa _Uniformization && action.packed !== nothing
+        xl, xr = action.rate * tl, action.rate * tr
+        if 0 < xl <= _UNIFORMIZATION_MAX_X && 0 < xr <= _UNIFORMIZATION_MAX_X &&
+           !any(<(0), vl) && !any(<(0), vr)
+            copyto!(left, vl)
+            copyto!(right, vr)
+            return _uniformization_pair!(left, right, action, action.packed, xl, xr)
+        end
+    end
+    _apply_transition!(left, action, tl, vl)
+    _apply_transition!(right, action, tr, vr)
+    return nothing
+end
+
+function _uniformization_pair!(left, right, action, rows::_UniformizationRows{W}, xl, xr) where W
+    (; columns, values) = rows
+    lterm, lnext = copyto!(action.term, left), action.next
+    rterm, rnext = copyto!(rows.right_term, right), rows.right_next
+    ldone = rdone = false
+    for k in 1:_uniformization_limit(max(xl, xr))
+        if ldone
+            rdone = _uniformization_term!(rnext, right, rows, rterm, xr / k) && k > xr
+        elseif rdone
+            ldone = _uniformization_term!(lnext, left, rows, lterm, xl / k) && k > xl
+        else
+            fl, fr = xl / k, xr / k
+            ldone, rdone = k > xl, k > xr
+            @inbounds @simd for i in eachindex(left, right)
+                sl = sr = 0.0
+                for p in 1:W
+                    j, c = columns[p, i], values[p, i]
+                    sl = muladd(c, lterm[j], sl)
+                    sr = muladd(c, rterm[j], sr)
+                end
+                lnext[i], rnext[i] = sl * fl, sr * fr
+                ul, ur = left[i] + lnext[i], right[i] + rnext[i]
+                ldone &= ul == left[i]
+                rdone &= ur == right[i]
+                left[i], right[i] = ul, ur
+            end
+        end
+        if ldone && rdone
+            all(isfinite, left) && all(isfinite, right) || break
+            rmul!(left, exp(-xl))
+            rmul!(right, exp(-xr))
+            return nothing
+        end
+        lterm, lnext = lnext, lterm
+        rterm, rnext = rnext, rterm
+    end
+    throw(ErrorException("uniformization series did not converge"))
+end
+
+_uniformization_limit(x) = max(_UNIFORMIZATION_MAX_TERMS, ceil(Int, x + 16 * sqrt(x) + 64))
+
 function _uniformization_step!(result, shifted, action::_Uniformization, x)
     term, next = action.term, action.next
     copyto!(term, result)
-    max_terms = max(_UNIFORMIZATION_MAX_TERMS,
-                    ceil(Int, x + 16 * sqrt(x) + 64))
-    for k in 1:max_terms
-        mul!(next, shifted, term)
-        factor = x / k
-        converged = k > x
-        @inbounds for i in eachindex(result)
-            next[i] *= factor
-            updated = result[i] + next[i]
-            converged &= updated == result[i]
-            result[i] = updated
-        end
-        if converged
+    for k in 1:_uniformization_limit(x)
+        unchanged = _uniformization_term!(next, result, shifted, term, x / k)
+        if unchanged && k > x
             all(isfinite, result) || return false
             rmul!(result, exp(-x))
             return true

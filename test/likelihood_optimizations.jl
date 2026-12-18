@@ -142,6 +142,49 @@ end
     @test got[1] ≈ expected rtol = 1e-13
 end
 
+@testset "Packed sparse fit actions agree with CSC" begin
+    B = BioGeoBEARS
+    ss = StateSpace(string.(1:10))
+    m = Model(:DEC)
+    rates = B._fit_rates(ss, m)
+    q = B._fit_qmatrix!(rates, ss, m)
+    packed = B._fit_sparse_transitions(q, ss, rates)
+    csc = B._sparse_transitions(q)
+    @test csc.packed === nothing
+    v = rand(Xoshiro(45), nstates(ss))
+    tip = zeros(nstates(ss))
+    tip[2] = 1.0
+    for (d, e) in ((0.02, 0.01), (0.0, 0.0), (0.0, 0.2), (0.03, 1e-12))
+        m["d"], m["e"] = d, e
+        q = B._fit_qmatrix!(rates, ss, m)
+        B._reuse_sparse_transitions!(packed, q)
+        B._reuse_sparse_transitions!(csc, q)
+        @test packed.packed isa B._UniformizationRows{11}
+        for (t, x) in ((0.0, v), (1e-4, tip), (4.0, v), (550.0, tip), (2.0, v .- 0.5))
+            @test B._apply_transition(packed, t, x) ≈ B._apply_transition(csc, t, x) rtol = 2e-13
+        end
+        @test B._apply_transition_transpose(packed, 1.0, v) ==
+              B._apply_transition_transpose(csc, 1.0, v)
+        left, right = similar(v), similar(v)
+        for (tl, tr, input) in ((0.0, 1.0, tip), (1e-5, 23.0, tip), (31.0, 0.01, tip),
+                                (5.0, 5.0, tip), (550.0, 1.0, tip), (2.0, 1.0, v .- 0.5))
+            B._apply_daughters!(left, right, packed, tl, tr, input, v)
+            @test left == B._apply_transition(packed, tl, input)
+            @test right == B._apply_transition(packed, tr, v)
+        end
+    end
+    # Switching adds columns to singleton rows. Never truncate those rows.
+    m["a"] = 0.04
+    q = qmatrix(ss, m)
+    B._reuse_sparse_transitions!(packed, q)
+    @test packed.packed === nothing
+    @test B._apply_transition(packed, 1.0, v) == apply_transition(q, 1.0, v)
+    left, right = similar(v), similar(v)
+    B._apply_daughters!(left, right, packed, 1.0, 0.3, v, tip)
+    @test left == apply_transition(q, 1.0, v)
+    @test right == apply_transition(q, 0.3, tip)
+end
+
 @testset "Sparse ancestral transitions" begin
     B = BioGeoBEARS
     tr = read_tree("((A:0.2,B:1.3):0.7,(C:2.1,D:0.4):1.1);")
@@ -289,6 +332,10 @@ end
                             [2, 3, 4, 5, 1, 1], [0.2, 0.3, 0.5, 0.7, 0.11, 1.0])
     groups = B._EventGroups(nstates(ss))
     B._event_groups!(groups, w, nstates(ss))
+    @test eltype(groups.daughters) == Tuple{UInt16,UInt16}
+    wide = B._EventGroups(65536)
+    B._event_groups!(wide, CladogenesisWeights([2], [65536], [3], [0.5]), 65536)
+    @test only(wide.daughters) == (65536, 3)
     Ll = collect(0.1:0.1:1.6)
     Lr = reverse(Ll)
     for include_null in (false, true)

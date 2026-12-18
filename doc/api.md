@@ -94,10 +94,14 @@ inspection.
 
 | API | Purpose |
 | --- | --- |
-| `BGBFit`, `fit_model`, `fit_model_parallel` | Serial or parallel maximum-likelihood fitting with screened starts |
+| `fit_model` | Maximum likelihood with automatic subtree parallelism for eligible non-stratified fits |
+| `fit_model_parallel` | Concurrent independent starts when `nstarts > 1` and `early_stop_tolerance = Inf` |
+| `BGBFit` | Fitted model, log likelihood, evaluation count and convergence diagnostics |
 | `nparams`, `paramvalue`, `ancprobs`, `fit_summary` | Fit result accessors |
 | `fit_multiple_trees`, `summarize_tree_ancestry` | Multi-tree fitting and summaries |
 | `aic`, `aicc`, `akaike_weights`, `summary_table` | Model comparison |
+
+See [Model fitting and comparison](fitting.md) for worker selection and how screening affects `fit.nfevals`.
 
 ## Fossils and imperfect detection
 

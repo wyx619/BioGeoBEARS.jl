@@ -6,7 +6,7 @@
 | --- | --- |
 | [Getting started](quickstart.md) | Installation and a first DEC analysis |
 | [Trees and geographic inputs](inputs.md) | Newick, Lagrange PHYLIP and state order |
-| [Model fitting and comparison](fitting.md) | Six models, diagnostics and AICc |
+| [Model fitting and comparison](fitting.md) | Six models, threading, starting values, diagnostics and AICc |
 | [Time stratification](stratification.md) | Changing dispersal and range constraints through time |
 | [Ancestral range reconstruction](reconstruction.md) | Range probabilities at nodes and branch ends |
 | [Biogeographic stochastic mapping](stochastic_mapping.md) | Conditional histories and event summaries |

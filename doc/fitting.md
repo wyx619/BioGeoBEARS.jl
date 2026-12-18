@@ -20,17 +20,33 @@ display(summary_table(fits; sort_by = :AIC))
 
 Compare fits on the same tree, observations, state space and geographic constraints. AICc requires `ntips(tree) > nparams(fit) + 1`. Use AIC when the small-sample correction is undefined, and report which criterion you used.
 
-For independent multi-start fits, `fit_model_parallel` runs starts concurrently with the same RNG sequence and reduction order as `fit_model(...; nstarts = n)`. Start Julia with multiple threads to enable it. Single-start fits may first evaluate a few screening candidates; `fit.nfevals` includes those evaluations.
+## Threads and likelihood evaluation
 
-Large non-stratified fits automatically use the Julia thread pool for each likelihood when the state space or evaluation budget is large enough. Small fits and parallel multi-start fits keep serial likelihoods to avoid setup overhead and CPU oversubscription. Log-likelihood normalizers are combined in canonical node order, so results match the serial path.
+Start Julia with `julia --threads=4` and check `Threads.nthreads()`. The choice of parallelism depends on the fit.
 
-All models keep physical parameter coordinates. Starting-value probes depend on the model and on whether a warm start is supplied:
+| Workload | How Julia uses the threads |
+| --- | --- |
+| `fit_model` or `fit_model_parallel` with one start | Eligible non-stratified trees can use several workers for one likelihood evaluation. |
+| `fit_model` with several starts | Fits starts in sequence. Each eligible likelihood can still use several workers. |
+| `fit_model_parallel` with several starts | Each start uses a serial likelihood. Starts run concurrently with the default `early_stop_tolerance = Inf`. A finite tolerance makes refinement sequential. |
 
-* Without `warm_start`, single-start non-`+J` fits compare the default start with nearby lower-`d` and higher-`d/e` candidates. DEC+J scans a logarithmic `j` grid. DIVALIKE+J and BAYAREALIKE+J scan a boundary `j` grid.
-* `warm_start = previous_fit` (or a free-parameter vector) supplies the first start and bypasses those default probes. Values are clamped to the current model bounds; extra starts are still drawn as usual.
-* `early_stop_tolerance = t` also enables screening for every start, then refines starts in descending screened likelihood. A later start is skipped when its screened log-likelihood is more than `t` below the best completed fit. Screening is deliberately sequential, including through `fit_model_parallel`, so evaluation counts and results do not depend on thread scheduling. Leave the default `Inf` when you want concurrent starts; use a generous finite tolerance when poor initial likelihoods can still reach good local optima.
+For a non-stratified fit with multiple threads, the current policy considers subtree parallelism at 256 or more states. At 64 to 255 states it also requires at least 1,000 tips and `maxeval >= 30`. The tree needs at least 32 internal nodes and enough independent subtrees. Use `nstates(states)` to check the size after applying range limits.
 
-DIRECT-L global search runs in physical coordinates before local refinement. These opt-in keywords can further reduce the number of likelihood evaluations or improve difficult fits:
+Workers can each process several subtrees, assigned by internal node count. They share the grouped speciation events and keep separate transition buffers. The final log likelihood sums the node contributions in a fixed order. With the same RNG state, serial and parallel multi-start fits draw the same starting points and resolve ties in the same order.
+
+For large state spaces with range switching fixed at zero, the fitter can store short sparse rows at a common width. When both branches qualify, each pass over those rows updates the two daughter likelihoods together. Each branch stops at its own convergence point. Long branches still use split steps, and irregular matrices retain the general sparse calculation.
+
+To compare runtimes, warm up each model and report the median of repeated runs. Keep the data, parameters and thread count fixed. For full fits, record `fit.nfevals` and `fit.loglik` alongside elapsed time.
+
+## Starting values and convergence
+
+Optimization uses physical parameter coordinates. For local fits, `fit.nfevals` includes starting-value probes.
+
+* A single-start non-J model with free `d` and `e` and positive finite bounds compares its start with two alternatives. One reduces `d` tenfold and the other increases both rates tenfold, subject to the bounds. These probes can save local evaluations or add overhead when the original start already works well.
+* `warm_start = previous_fit` or a free-parameter vector supplies the first start, clamped to the model bounds. The two-rate screen can still probe this start. Without a warm start, single-start DEC+J scans a logarithmic `j` grid, while DIVALIKE+J and BAYAREALIKE+J use a boundary grid.
+* A finite `early_stop_tolerance = t` screens all starts and refines them in descending order of screened likelihood. A later start is skipped if its screened log likelihood falls more than `t` below the best completed fit. A small tolerance can skip starts that would improve after refinement.
+
+The following example uses a previous fit as the first of four starts and enables early stopping.
 
 ~~~julia
 refined = fit_model(tree, states, tips, model;

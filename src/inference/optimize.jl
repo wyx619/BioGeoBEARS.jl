@@ -87,8 +87,8 @@ Keyword arguments:
 * `nstarts` — number of starting points (default 1)
 * `rng` — RNG for the extra starting points
 * `warm_start` — a `BGBFit` or free-parameter vector used as the first start
-  (default `nothing`); values are clamped to the current bounds. Supplying it
-  bypasses the default single-start screening probes.
+  (default `nothing`). Values are clamped to the current bounds. A warm start
+  skips the default +J grids. Eligible two-rate fits still screen nearby values.
 * `early_stop_tolerance` — stop before a later start whose screened log-
   likelihood is more than this far below the best completed fit (default
   `Inf`, disabled); a finite value also enables start screening. Early stopping
@@ -101,10 +101,10 @@ Keyword arguments:
   non-finite value, so the optimiser can back away from that region (R's
   `on_NaN_error`, default `-1e50`)
 
-Large non-stratified fits automatically use the Julia thread pool for each
-likelihood when the state space or evaluation budget is large enough. Small
-fits and parallel multi-start fits keep serial likelihoods to avoid setup
-overhead and CPU oversubscription. Stratified fitting is unchanged.
+Large non-stratified fits can distribute subtrees across Julia threads for
+each likelihood. The fitter assigns subtrees by internal node count and sums
+node contributions in fixed order. With multiple starts, `fit_model_parallel`
+uses serial likelihoods to avoid oversubscription.
 
 The returned [`BGBFit`](@ref) carries a copy of the model with the linked
 parameters already updated, so `fit.model["ysv"]` is consistent with `fit.model["j"]`.
@@ -263,8 +263,8 @@ function _fit_model_from_factory(objective_factory, ancprobs_fn, model::Model, n
     warm = _warm_start_values(warm_start, model, lo, hi)
     # DEC+J benefits from a broad j screen, while DIVALIKE+J and
     # BAYAREALIKE+J already use their boundary-grid starts. Multi-start and
-    # warm-started fits keep their supplied starts unless early stopping asks
-    # for screening explicitly.
+    # warm-started +J fits skip these grids unless early stopping requests
+    # screening. The two-rate screen is handled separately below.
     screen_starts |= model_name(model) == "DEC+J" && nstarts == 1 &&
                      warm === nothing && global_maxeval == 0
 

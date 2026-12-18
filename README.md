@@ -14,7 +14,7 @@ The implementation is based on BioGeoBEARS 1.1.4 for R.
 - Time-stratified dispersal and geographic constraints, including fossil tips.
 - Biogeographic stochastic mapping, source-area sampling, and event summaries.
 - Parallel batch stochastic mapping with shared preparation.
-- Parallel multi-start maximum-likelihood fitting.
+- Automatic subtree parallelism for large non-stratified fits and parallel fitting across starting points.
 - Automatic starting-value screening, warm starts, and tolerant early stopping.
 - Sparse transition actions for large state spaces, including split steps for long branches.
 - Multi-tree fitting and ancestral-probability summaries.
@@ -27,8 +27,8 @@ input data, optimization settings, and numerical precision.
 
 ## Requirements
 
-Julia 1.10 or later is required. From the repository root, install the project
-dependencies with:
+BioGeoBEARS.jl requires Julia 1.10 or later. Install it in the Julia environment
+you use for analysis.
 
 ```julia
 using Pkg
@@ -57,6 +57,16 @@ fits = [fit_model(tree, states, tiplikes, Model(model); calc_ancprobs = true)
         for model in models]
 comparison = summary_table(fits; sort_by = :AIC)
 ```
+
+## Fitting large trees
+
+Start Julia with `julia --threads=4` to make four threads available.
+`fit_model` can distribute a single likelihood evaluation across subtrees.
+For large, regular state spaces, both daughter branches can share a sparse
+matrix traversal while converging independently. For multiple independent
+starts, use `fit_model_parallel(...; nstarts = 4)` to distribute starts across
+threads. See [Model fitting and comparison](doc/fitting.md) for the selection
+rules and timing guidance.
 
 ## Time-Stratified Mapping
 
@@ -89,8 +99,6 @@ must use the same ordered state space.
 `simulate_biogeog_history(tree, states, model, root_state; rng = Random.Xoshiro(1))`
 simulates node and daughter states on a fixed tree. State indices are 1-based;
 the result does not contain individual events along branches.
-
-
 
 ## License
 

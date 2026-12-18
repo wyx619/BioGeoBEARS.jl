@@ -11,7 +11,7 @@ BioGeoBEARS.jl 是一个用于历史生物地理学分析的 Julia 软件包，�
 - 支持时间分层的扩散和地理约束，也可纳入化石末端。
 - 支持生物地理随机映射、扩散源区抽样和事件汇总。
 - 支持共享准备数据的并行批量随机映射。
-- 支持并行多起点最大似然拟合。
+- 大规模非分层拟合可自动并行计算子树，也支持按起点并行拟合。
 - 支持自动起点筛选、热启动和宽容早停。
 - 大规模状态空间使用稀疏转移作用，长枝会拆分为多个稀疏步骤。
 - 支持多树拟合，并按类群汇总祖先分布区概率。
@@ -51,6 +51,10 @@ fits = [fit_model(tree, states, tiplikes, Model(model); calc_ancprobs = true)
         for model in models]
 comparison = summary_table(fits; sort_by = :AIC)
 ```
+
+## 大树拟合
+
+用 `julia --threads=4` 启动 Julia 后，`fit_model` 可将一次似然计算分配到多个子树。对于稀疏矩阵结构规则的大型状态空间，两条子枝可以共用一次矩阵遍历，各自判断收敛。要并行优化多个独立起点，可用 `fit_model_parallel(...; nstarts = 4)`。启用条件和计时建议见[模型拟合与比较](doc/fitting_zh.md)。
 
 ## 分层随机映射
 

@@ -1,8 +1,8 @@
 # Parallel non-stratified likelihood by disjoint subtrees.
 #
 # A frontier cuts the binary tree into disjoint descendant subtrees. Each task
-# owns its transition action, Padé workspace, uniformization vectors and
-# cladogenesis grouping scratch. Messages and totals are output arrays: tasks
+# owns its transition action and scratch vectors. Event groups and row sums
+# are read-only during pruning. Messages and totals are output arrays: tasks
 # write disjoint node columns, then join before the caller evaluates the
 # remaining ancestors. No mutable likelihood workspace is shared between tasks.
 
@@ -42,40 +42,58 @@ end
 # Greedily replace the heaviest frontier subtree by its two children. Subtree
 # weights count internal nodes, the expensive part of a downpass. Ties retain
 # frontier order, making the partition deterministic.
-function _parallel_frontier(tr::BGTree, topology::_FitTopology, nthreads::Int)
+function _parallel_frontier(tr::BGTree, topology::_FitTopology, nthreads::Int;
+                            max_subtrees::Int = nthreads)
     nthreads <= 1 && return Int[], _FitTopology[], topology
     weights = zeros(Int, nnodes(tr))
     for anc in topology.ancestors
         weights[anc] = 1 + weights[left_child(tr, anc)] + weights[right_child(tr, anc)]
     end
     frontier = Int[root_node(tr)]
-    while length(frontier) < nthreads
+    ncuts = 0
+    while length(frontier) < max_subtrees
         heaviest = findmax(@view weights[frontier])
         weight, position = heaviest
         weight <= 1 && break
+        # Limit the serial merge, especially on trees with long single-child
+        # chains. A balanced cut needs no further subdivision.
+        length(frontier) >= nthreads &&
+            (weight * nthreads <= length(topology.ancestors) || ncuts >= max_subtrees) && break
         node = popat!(frontier, position)
+        ncuts += 1
         for child in (left_child(tr, node), right_child(tr, node))
             is_internal(tr, child) && push!(frontier, child)
         end
     end
-    length(frontier) < 2 && return Int[], _FitTopology[],
-        _FitTopology(Int[], Int[], Int[], Float64[], Float64[], BitVector[])
+    length(frontier) < 2 && return Int[], _FitTopology[], topology
 
     # Propagate frontier labels from parents to children in reverse pruning
     # order. This is linear even for highly pectinate trees.
     labels = zeros(Int, nnodes(tr))
-    for (i, node) in enumerate(frontier)
-        labels[node] = i
+    njobs = min(nthreads, length(frontier))
+    if length(frontier) > njobs
+        # Pack largest subtrees first, retaining one workspace per worker.
+        loads = zeros(Int, njobs)
+        for node in sort(frontier; by = i -> weights[i], rev = true)
+            worker = argmin(loads)
+            labels[node] = worker
+            loads[worker] += weights[node]
+        end
+    else
+        for (i, node) in enumerate(frontier)
+            labels[node] = i
+        end
     end
     for anc in Iterators.reverse(topology.ancestors)
         labels[anc] == 0 && !is_root(tr, anc) &&
             (labels[anc] = labels[parent_node(tr, anc)])
     end
-    jobs = map(eachindex(frontier)) do i
-        indices = findall(==(i), @view labels[topology.ancestors])
-        _topology_subset(topology, indices)
+    indices = [Int[] for _ in 1:(njobs + 1)]
+    for (i, anc) in enumerate(topology.ancestors)
+        push!(indices[1 + labels[anc]], i)
     end
-    remaining = _topology_subset(topology, findall(iszero, @view labels[topology.ancestors]))
+    jobs = [_topology_subset(topology, indices[i + 1]) for i in 1:njobs]
+    remaining = _topology_subset(topology, indices[1])
     return frontier, jobs, remaining
 end
 
@@ -89,7 +107,8 @@ function _parallel_fit_workspace(tr::BGTree, ss::StateSpace, tipcl, model::Model
     remaining = topology
     if nthreads > 1 && ninternal >= _MIN_PARALLEL_LIKELIHOOD_NODES &&
        ninternal >= 2 * nthreads
-        frontier, jobs, remaining = _parallel_frontier(tr, topology, nthreads)
+        max_subtrees = clamp(ninternal ÷ 32, nthreads, 4 * nthreads)
+        frontier, jobs, remaining = _parallel_frontier(tr, topology, nthreads; max_subtrees)
     end
     isempty(jobs) && return (; _fit_workspace(tr, ss, model, tipcl)...,
                              jobs, remaining = topology)
@@ -104,17 +123,16 @@ function _parallel_fit_workspace(tr::BGTree, ss::StateSpace, tipcl, model::Model
         transitions = if ns < _SPARSE_LIKELIHOOD_MIN_STATES
             _downpass_workspace(tr, ns)
         elseif q isa SparseMatrixCSC{Float64,Int}
-            _sparse_transitions(q)
+            _fit_sparse_transitions(q, ss, rates)
         else
             error("non-stratified fit rate matrices must be sparse")
         end
-        (; transitions, left = zeros(ns), right = zeros(ns), node = zeros(ns),
-             row_sums = zeros(ns), groups = _EventGroups(ns))
+        (; transitions, left = zeros(ns), right = zeros(ns), node = zeros(ns))
     end
     merge_transitions = if ns < _SPARSE_LIKELIHOOD_MIN_STATES
         _downpass_workspace(tr, ns)
     else
-        _sparse_transitions(q)
+        _fit_sparse_transitions(q, ss, rates)
     end
     merge = (; messages, totals, left = zeros(ns), right = zeros(ns), node = zeros(ns),
               row_sums = zeros(ns), groups = _EventGroups(ns), transitions = merge_transitions)
@@ -132,21 +150,19 @@ function _parallel_fit_loglikelihood!(buffers, tr::BGTree, ss::StateSpace,
         _downpass_transitions(q, buffers.transitions))
     jobs, scratch, messages, totals = buffers.jobs, buffers.scratch,
                                        buffers.messages, buffers.totals
+    merge_buffers = buffers.merge
+    rs = _row_sums!(merge_buffers.row_sums, w)
+    groups = _event_groups!(merge_buffers.groups, w, nstates(ss))
     # Dynamic scheduling permits this objective to run inside parallel-start
     # tasks too. Each job still owns a fixed, disjoint output region and private
     # scratch; task scheduling therefore cannot affect the result.
     Threads.@threads for i in eachindex(jobs)
         local_buffers = (; messages, totals, scratch[i]...)
-        rs = _row_sums!(local_buffers.row_sums, w)
-        groups = _event_groups!(local_buffers.groups, w, nstates(ss))
         transitions = _refresh_parallel_transitions!(q, local_buffers.transitions)
         _prune_messages!(local_buffers, tr, ss, w, rs, transitions, jobs[i], groups)
     end
     # The join publishes every frontier message before any ancestor reads it.
     # The caller owns this merge scratch and reuses it across evaluations.
-    merge_buffers = buffers.merge
-    rs = _row_sums!(merge_buffers.row_sums, w)
-    groups = _event_groups!(merge_buffers.groups, w, nstates(ss))
     transitions = _refresh_parallel_transitions!(q, merge_buffers.transitions)
     _prune_messages!(merge_buffers, tr, ss, w, rs, transitions, buffers.remaining, groups)
 

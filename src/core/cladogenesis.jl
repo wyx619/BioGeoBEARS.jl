@@ -178,19 +178,21 @@ end
 # Likelihood workspaces evaluate the same event table many times.  Group the
 # events by ancestor into contiguous arrays, preserving their original order
 # within each ancestor so the floating-point accumulation order is unchanged.
-mutable struct _EventGroups
+mutable struct _EventGroups{I<:Integer}
     weights::Union{Nothing,CladogenesisWeights}
     starts::Vector{Int}
     order::Vector{Int}
     cursor::Vector{Int}
-    left::Vector{Int}
-    right::Vector{Int}
+    daughters::Vector{Tuple{I,I}}
     weight::Vector{Float64}
 end
 
-_EventGroups(nstates::Integer) =
-    _EventGroups(nothing, ones(Int, nstates + 1), Int[], zeros(Int, nstates),
-                 Int[], Int[], Float64[])
+function _EventGroups(nstates::Integer)
+    # Both daughter indices are read together for every node in the tree.
+    I = nstates <= typemax(UInt16) ? UInt16 : Int
+    return _EventGroups(nothing, ones(Int, nstates + 1), Int[], zeros(Int, nstates),
+                        Tuple{I,I}[], Float64[])
+end
 
 function _event_groups!(groups::_EventGroups, w::CladogenesisWeights, nstates::Integer)
     same_layout = groups.weights === w && length(groups.starts) == nstates + 1
@@ -213,8 +215,7 @@ function _event_groups!(groups::_EventGroups, w::CladogenesisWeights, nstates::I
         starts[a + 1] += starts[a]
     end
     resize!(groups.order, length(w))
-    resize!(groups.left, length(w))
-    resize!(groups.right, length(w))
+    resize!(groups.daughters, length(w))
     resize!(groups.weight, length(w))
     cursor = groups.cursor
     copyto!(cursor, view(starts, 1:nstates))
@@ -222,8 +223,7 @@ function _event_groups!(groups::_EventGroups, w::CladogenesisWeights, nstates::I
         pos = cursor[a]
         cursor[a] += 1
         groups.order[pos] = k
-        groups.left[pos] = w.left[k]
-        groups.right[pos] = w.right[k]
+        groups.daughters[pos] = (w.left[k], w.right[k])
         groups.weight[pos] = w.weight[k]
     end
     groups.weights = w
