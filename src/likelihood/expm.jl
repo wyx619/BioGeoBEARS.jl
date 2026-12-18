@@ -182,11 +182,12 @@ end
 _transition_row(cache::_TransitionCache, t::Float64, state::Integer) = cache(t)[state, :]
 
 # A likelihood-only pass needs exp(tQ)v once per branch. Uniformization
-# evaluates this action with sparse products and nonnegative terms, avoiding
-# a dense matrix exponential when the number of states is large. Benchmarks on
-# the 64-state, 441-nonzero generator show sparse actions remain faster than a
-# cold dense Padé exponential through x = rate*t = 256; larger x use the dense
-# cache. The 512-term guard covers the measured Poisson tail at the cutoff.
+# evaluates this action with sparse products and nonnegative terms, avoiding a
+# dense matrix exponential when the number of states is large. For positive
+# times, large x = rate*t is handled by splitting the interval into steps with
+# x <= _UNIFORMIZATION_MAX_X and applying the nonnegative sparse action
+# repeatedly. This is much cheaper than a dense Padé exponential when one rate
+# matrix is reused across many branches.
 const _UNIFORMIZATION_MAX_X = 256.0
 const _UNIFORMIZATION_MAX_TERMS = 512
 mutable struct _Uniformization
@@ -197,7 +198,6 @@ mutable struct _Uniformization
     term::Vector{Float64}
     next::Vector{Float64}
     basis::Vector{Float64}
-    fallback::Union{Nothing,_TransitionCache{SparseMatrixCSC{Float64,Int}}}
     rows::Dict{Tuple{Float64,Int},Vector{Float64}}
     row_capacity::Int
 end
@@ -213,7 +213,7 @@ function _sparse_transitions(q::SparseMatrixCSC{Float64,Int})
     rate > 0 && (nonzeros(shifted) ./= rate)
     n = size(q, 1)
     return _Uniformization(q, shifted, nothing, rate,
-                           zeros(n), zeros(n), zeros(n), nothing,
+                           zeros(n), zeros(n), zeros(n),
                            Dict{Tuple{Float64,Int},Vector{Float64}}(),
                            _transition_row_capacity(n))
 end
@@ -236,18 +236,9 @@ function _reuse_sparse_transitions!(action::_Uniformization,
     action.q = q
     action.rate = rate
     action.shiftedT = nothing
-    # Both caches belong to the previous Q. In particular, a dense fallback
-    # populated for a long branch must not survive a parameter update.
-    action.fallback = nothing
+    # Cached transition rows belong to the previous Q.
     empty!(action.rows)
     return action
-end
-
-function _dense_fallback!(dest, action::_Uniformization, t, v)
-    if action.fallback === nothing
-        action.fallback = _TransitionCache(action.q)
-    end
-    return _apply_transition!(dest, action.fallback, t, v)
 end
 
 function _apply_transition(action::_Uniformization, t::Float64, v::AbstractVector)
@@ -282,19 +273,12 @@ function _transition_row(action::_Uniformization, t::Float64, state::Integer)
     return row
 end
 
-function _uniformization_action!(result, shifted, action::_Uniformization, t, v, transpose_action::Bool)
-    (t == 0 || action.rate == 0) && return copyto!(result, v)
-    x = action.rate * t
-    # Large Poisson means need many terms. Signed inputs can cancel and
-    # invalidate the componentwise convergence check.
-    if !(0 <= x <= _UNIFORMIZATION_MAX_X) || any(<(0), v)
-        return transpose_action ? _dense_fallback_transpose!(result, action, t, v) :
-                                  _dense_fallback!(result, action, t, v)
-    end
-    copyto!(result, v)
+function _uniformization_step!(result, shifted, action::_Uniformization, x)
     term, next = action.term, action.next
-    copyto!(term, v)
-    for k in 1:_UNIFORMIZATION_MAX_TERMS
+    copyto!(term, result)
+    max_terms = max(_UNIFORMIZATION_MAX_TERMS,
+                    ceil(Int, x + 16 * sqrt(x) + 64))
+    for k in 1:max_terms
         mul!(next, shifted, term)
         factor = x / k
         converged = k > x
@@ -305,21 +289,60 @@ function _uniformization_action!(result, shifted, action::_Uniformization, t, v,
             result[i] = updated
         end
         if converged
-            all(isfinite, result) || break
+            all(isfinite, result) || return false
             rmul!(result, exp(-x))
-            return result
+            return true
         end
         term, next = next, term
     end
-    return transpose_action ? _dense_fallback_transpose!(result, action, t, v) :
-                              _dense_fallback!(result, action, t, v)
+    return false
 end
 
-function _dense_fallback_transpose!(dest, action::_Uniformization, t, v)
-    if action.fallback === nothing
-        action.fallback = _TransitionCache(action.q)
+function _uniformization_nonnegative!(result, shifted, action::_Uniformization,
+                                      steps::Int, step_x::Float64, source)
+    copyto!(result, source)
+    for _ in 1:steps
+        _uniformization_step!(result, shifted, action, step_x) ||
+            throw(ErrorException("uniformization series did not converge"))
     end
-    return _apply_transition_transpose!(dest, action.fallback, t, v)
+    return result
+end
+
+function _uniformization_action!(result, shifted, action::_Uniformization, t, v, transpose_action::Bool)
+    (t == 0 || action.rate == 0) && return copyto!(result, v)
+    x = action.rate * t
+    if x < 0
+        # Negative times are outside the probabilistic domain; keep the general
+        # matrix-exponential definition for this rarely used public action.
+        P = transition_matrix(Matrix(action.q), t)
+        return transpose_action ? mul!(result, transpose(P), v) : mul!(result, P, v)
+    end
+    steps = max(1, ceil(Int, x / _UNIFORMIZATION_MAX_X))
+    step_x = x / steps
+    if !any(<(0), v)
+        return _uniformization_nonnegative!(result, shifted, action, steps, step_x, v)
+    end
+    # Uniformization converges monotonically for nonnegative inputs. Handle
+    # signed public inputs by linearity using positive and negative parts.
+    positive = similar(v)
+    negative = similar(v)
+    @inbounds for i in eachindex(v)
+        value = v[i]
+        if value < 0
+            positive[i] = 0.0
+            negative[i] = -value
+        else
+            positive[i] = value
+            negative[i] = 0.0
+        end
+    end
+    _uniformization_nonnegative!(result, shifted, action, steps, step_x, positive)
+    if any(>(0), negative)
+        neg_result = similar(v)
+        _uniformization_nonnegative!(neg_result, shifted, action, steps, step_x, negative)
+        @. result -= neg_result
+    end
+    return result
 end
 
 """

@@ -134,7 +134,7 @@ end
     end
 end
 
-@testset "Private sparse and dense-fallback transition workspaces" begin
+@testset "Private sparse transition workspaces" begin
     B = BioGeoBEARS
     tr = parallel_likelihood_tree(; ntip = 64, long_branches = true)
     ss, tc = parallel_likelihood_inputs(tr; nareas = 5)
@@ -154,9 +154,7 @@ end
         init_params(model), deepcopy(model))
     @test got == expected
     actions = [job.transitions for job in buffers.scratch]
-    fallbacks = [action.fallback for action in actions]
-    @test all(fallback -> fallback isa B._TransitionCache, fallbacks)
-    @test length(unique(objectid.(fallbacks))) == 4
+    @test all(action -> action isa B._Uniformization, actions)
     @test length(unique(objectid.(actions))) == 4
     @test length(unique(objectid.(getproperty.(getproperty.(buffers.scratch, :transitions), :term)))) == 4
     @test buffers.merge.transitions isa B._Uniformization
@@ -180,7 +178,7 @@ end
     @test length(unique(vcat(transition_ids...))) == 32
 end
 
-@testset "Dense transition fallback matches serial exactly" begin
+@testset "Dense transition path matches serial exactly" begin
     B = BioGeoBEARS
     tr = parallel_likelihood_tree()
     ss, tc = parallel_likelihood_inputs(tr)

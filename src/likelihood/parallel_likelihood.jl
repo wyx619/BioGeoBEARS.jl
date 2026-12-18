@@ -1,11 +1,10 @@
 # Parallel non-stratified likelihood by disjoint subtrees.
 #
 # A frontier cuts the binary tree into disjoint descendant subtrees. Each task
-# owns its transition action (including any dense fallback), Padé workspace,
-# uniformization vectors, and cladogenesis grouping scratch. Messages and totals
-# are output arrays: tasks write disjoint node columns, then join before the
-# caller evaluates the remaining ancestors. No mutable likelihood workspace is
-# shared between tasks.
+# owns its transition action, Padé workspace, uniformization vectors and
+# cladogenesis grouping scratch. Messages and totals are output arrays: tasks
+# write disjoint node columns, then join before the caller evaluates the
+# remaining ancestors. No mutable likelihood workspace is shared between tasks.
 
 const _MIN_PARALLEL_LIKELIHOOD_NODES = 32
 

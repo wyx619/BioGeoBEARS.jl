@@ -189,12 +189,10 @@ end
     action = B._sparse_transitions(q1)
     v = [cos(i) + 1.01 for i in 1:nstates(ss)]
 
-    # Branches beyond the uniformization cutoff populate the dense fallback.
-    # It must be discarded when Q changes, even if the new Q has the same
-    # sparsity pattern.
+    # Branches beyond the uniformization cutoff are split into multiple sparse
+    # steps. They must not retain stale reused scratch when Q changes.
     t1 = 300 / action.rate
     @test B._apply_transition(action, t1, v) ≈ exp(t1 * Matrix(q1)) * v rtol = 2e-13
-    @test action.fallback !== nothing
     row = B._transition_row(action, 0.5, 2)
     expected_row = copy(row)
     row[1] = -1.0
@@ -204,7 +202,6 @@ end
     m2 = Model(:DEC); m2["d"], m2["e"] = 0.2, 0.03
     q2 = qmatrix(ss, m2)
     @test B._reuse_sparse_transitions!(action, q2) === action
-    @test action.fallback === nothing
     @test isempty(action.rows)
     t2 = 300 / action.rate
     @test B._apply_transition(action, t2, v) ≈ exp(t2 * Matrix(q2)) * v rtol = 2e-13
