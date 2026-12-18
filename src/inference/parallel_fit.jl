@@ -28,8 +28,10 @@ Every start owns its objective buffers and mutable parameter model. Set
 `JULIA_NUM_THREADS` before starting Julia to control the worker count. With one
 start, or one Julia thread, starts run sequentially. `warm_start` has the same
 meaning as in `fit_model`. All models keep physical parameter coordinates.
-A finite `early_stop_tolerance` deliberately uses sequential local refinement
-so that termination and evaluation counts do not depend on thread scheduling.
+Screened starts are refined in descending screened likelihood. A finite
+`early_stop_tolerance` deliberately uses sequential local refinement so that
+termination and evaluation counts do not depend on thread scheduling; leave it
+at `Inf` when concurrent starts are more important than early stopping.
 Non-stratified single-start fits automatically use disjoint-subtree
 parallelism when the state space or evaluation budget is large enough. Parallel
 multi-start fits keep each likelihood serial to avoid oversubscription.

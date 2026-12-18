@@ -63,6 +63,11 @@
 | `transition_matrix` | 稠密 `exp(tQ)` |
 | `apply_transition`、`apply_transition_transpose` | 矩阵—向量转移作用 |
 
+对大型稀疏速率矩阵和非负 `t`，`apply_transition` 与
+`apply_transition_transpose` 使用 uniformization，不会构造稠密 `exp(tQ)`。较大的
+`rate × time` 会被拆成多个稀疏步骤，因此长枝和优化中的较大试探速率仍走稀疏路径。
+`transition_matrix` 始终返回稠密矩阵，适用于小矩阵或显式检查。
+
 ## 似然与祖先重建
 
 | API | 用途 |
@@ -86,7 +91,7 @@
 
 | API | 用途 |
 | --- | --- |
-| `BGBFit`、`fit_model`、`fit_model_parallel` | 串行或并行最大似然拟合 |
+| `BGBFit`、`fit_model`、`fit_model_parallel` | 串行或并行最大似然拟合，支持起点筛选 |
 | `nparams`、`paramvalue`、`ancprobs`、`fit_summary` | 拟合结果访问 |
 | `fit_multiple_trees`、`summarize_tree_ancestry` | 多树拟合和汇总 |
 | `aic`、`aicc`、`akaike_weights`、`summary_table` | 模型比较 |

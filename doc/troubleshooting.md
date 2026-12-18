@@ -9,6 +9,7 @@
 | Unknown occupancy is treated as absence | Set `use_ambiguities = true` when creating tip likelihoods or fitting from `TipRanges`. |
 | Stratification rejects a tree | Check time units, the last boundary and the distance between each node age and each boundary. |
 | A fit has a finite likelihood and reports `MAXEVAL_REACHED` | Compare parameter values and log likelihoods after increasing the budget or starting from another point. |
+| `fit_model_parallel` does not run starts concurrently | A finite `early_stop_tolerance` orders and refines starts sequentially so evaluation counts are deterministic. Leave it at `Inf` for concurrent starts. |
 | AICc is undefined | Check the sample size and number of free parameters. AIC is available without the small-sample correction. |
 | Event summaries have missing source areas | Call `simulate_source_areas!` on the event tables before tallying dispersal directions. |
 | A master-tree clade has missing probabilities | Inspect `matches` and `bottom_matches`. The root lacks an incoming branch and some clades may be absent from the sampled trees. |

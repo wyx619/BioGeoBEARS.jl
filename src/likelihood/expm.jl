@@ -2,6 +2,8 @@
     transition_matrix(Q, t) -> Matrix{Float64}
 
 Return `exp(t·Q)` using Julia's dense scaling-and-squaring implementation.
+This materialises the full matrix; for large sparse rate matrices use
+[`apply_transition`](@ref) or [`apply_transition_transpose`](@ref) instead.
 """
 function transition_matrix(Q::AbstractMatrix, t::Real)
     n = size(Q, 1)
@@ -349,6 +351,12 @@ end
     apply_transition(Q, t, v) -> Vector{Float64}
 
 Return `exp(t·Q) · v`.
+
+Sparse rate matrices with sufficiently many states use uniformization for
+nonnegative `t` instead of forming a dense exponential. Large `rate * t`
+products are split into several nonnegative sparse steps, so long branches and
+large trial rates do not fall back to a dense matrix exponential. Signed `v`
+is handled by linearity.
 """
 function apply_transition(Q::AbstractMatrix, t::Real, v::AbstractVector)
     if Q isa SparseMatrixCSC{Float64,Int} &&
@@ -361,7 +369,8 @@ end
 """
     apply_transition_transpose(Q, t, v) -> Vector{Float64}
 
-Return `exp(t·Q)' · v`.
+Return `exp(t·Q)' · v`, using the same sparse uniformization and split-step
+strategy as [`apply_transition`](@ref).
 """
 function apply_transition_transpose(Q::AbstractMatrix, t::Real, v::AbstractVector)
     if Q isa SparseMatrixCSC{Float64,Int} &&

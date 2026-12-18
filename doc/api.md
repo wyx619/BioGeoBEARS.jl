@@ -64,6 +64,13 @@ the source contain the full signatures and keyword details.
 | `transition_matrix` | Dense `exp(tQ)` |
 | `apply_transition`, `apply_transition_transpose` | Matrix-vector transition actions |
 
+For a large sparse rate matrix and nonnegative `t`, `apply_transition` and
+`apply_transition_transpose` use uniformization and never materialise a dense
+`exp(tQ)`. Large rate-time products are split into several sparse steps, so
+long branches and large trial rates stay on the sparse path. `transition_matrix`
+always returns a dense matrix and is intended for small matrices or explicit
+inspection.
+
 ## Likelihood and ancestral reconstruction
 
 | API | Purpose |
@@ -87,7 +94,7 @@ the source contain the full signatures and keyword details.
 
 | API | Purpose |
 | --- | --- |
-| `BGBFit`, `fit_model`, `fit_model_parallel` | Serial or parallel maximum-likelihood fitting |
+| `BGBFit`, `fit_model`, `fit_model_parallel` | Serial or parallel maximum-likelihood fitting with screened starts |
 | `nparams`, `paramvalue`, `ancprobs`, `fit_summary` | Fit result accessors |
 | `fit_multiple_trees`, `summarize_tree_ancestry` | Multi-tree fitting and summaries |
 | `aic`, `aicc`, `akaike_weights`, `summary_table` | Model comparison |

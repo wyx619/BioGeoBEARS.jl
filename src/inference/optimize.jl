@@ -87,7 +87,8 @@ Keyword arguments:
 * `nstarts` — number of starting points (default 1)
 * `rng` — RNG for the extra starting points
 * `warm_start` — a `BGBFit` or free-parameter vector used as the first start
-  (default `nothing`); values are clamped to the current bounds
+  (default `nothing`); values are clamped to the current bounds. Supplying it
+  bypasses the default single-start screening probes.
 * `early_stop_tolerance` — stop before a later start whose screened log-
   likelihood is more than this far below the best completed fit (default
   `Inf`, disabled); a finite value also enables start screening. Early stopping
